@@ -155,4 +155,5 @@ Run a **single** Node process (checkout reservations use an in-process lock; see
 - [ ] Gateway credentials set and gateway flows compared with each official document; one real low-value test payment each
 - [ ] Torob URLs registered; webhook token set
 - [ ] nightly backup task installed (see *Nightly database backup*), its `backup.log` shows `OK`, and `SHOP_BACKUP_DIR` is on a different volume/disk from `data/`
+- [ ] an uptime monitor watches `/api/health` (200 = server up and the database readable, 503 = database unreadable) and `/` itself
 - [ ] nginx passes `X-Real-IP` (see above); only one app process
