@@ -4,9 +4,9 @@
  * Puts a verified snapshot back in place. The current files are renamed (not
  * deleted) to shop.before-restore-<stamp>.db (+ -wal/-shm), which is a complete
  * rollback copy, and if the restored copy fails verification they are moved back.
- * --uploads also puts the mirrored images back, and does it the same way: the
- * current data/uploads is renamed to data/uploads.before-restore-<stamp>/ before
- * anything is copied, so a wrong image restore is undone by renaming it back.
+ * --uploads does the same for data/uploads: the live folder is renamed to
+ * data/uploads.before-restore-<stamp>/ before the mirrored images are copied in,
+ * and an empty mirror is refused before anything is touched.
  *
  * Run it with the app stopped: a running Node process holds the old file handle
  * and would keep writing to a database nobody reads any more.
@@ -16,15 +16,14 @@ import { basename, dirname, join, resolve } from "node:path";
 import { APP_DIR, BACKUP_DIR, UPLOAD_DIR, kib, mirrorUploads, setting, snapshots, stamp, verify } from "./backup-shared.mjs";
 
 function usage() {
-  console.log(`usage: node scripts/restore-db.mjs <snapshot.db | --latest> [--uploads] [--db <file>] [--yes]
+  console.log(`usage: node scripts/restore-db.mjs <snapshot.db | --latest> [--uploads] [--yes]
 
-  <snapshot.db>  a snapshot file; a bare file name is looked up in
+  <snapshot.db>  a snapshot path, or a bare file name looked up in
                  ${BACKUP_DIR}
-  --latest       use the newest snapshot in that folder
-  --uploads      also copy ${join(BACKUP_DIR, "uploads")}
-                 back into the images folder
-  --db           database to overwrite (default ./data/shop.db, or DATABASE_PATH)
-  --yes          required, and only after the app is stopped`);
+  --latest       use the newest snapshot there
+  --uploads      also put the mirrored images back into ${UPLOAD_DIR}
+                 (the live folder is renamed, not deleted)
+  --yes          required: stop the app first`);
 }
 
 function fail(message) {
@@ -34,29 +33,27 @@ function fail(message) {
 
 /* ── arguments ─────────────────────────────────────────────────────────────── */
 
-const args = process.argv.slice(2);
 let source;
-let dbArg;
-let yes = false;
+let latest = false;
 let uploads = false;
-for (let i = 0; i < args.length; i++) {
-  const a = args[i];
-  if (a === "--yes") yes = true;
-  else if (a === "--uploads") uploads = true;
-  else if (a === "--db") dbArg = args[++i];
-  else if (a === "--latest") source = "--latest";
-  else if (a === "--help") {
+let yes = false;
+for (const arg of process.argv.slice(2)) {
+  if (arg === "--yes") yes = true;
+  else if (arg === "--uploads") uploads = true;
+  else if (arg === "--latest") latest = true;
+  else if (arg === "--help") {
     usage();
     process.exit(0);
-  } else if (a.startsWith("-")) fail(`unknown option ${a}`);
+  } else if (arg.startsWith("-")) fail(`unknown option ${arg}`);
   else if (source) fail("give exactly one snapshot");
-  else source = a;
+  else source = arg;
 }
 
-if (!source) {
+if (!source && !latest) {
   usage();
   process.exit(2);
 }
+if (source && latest) fail("give a snapshot or --latest, not both");
 
 if (!yes) {
   console.error("stop the app first (Ctrl+C, or stop the service), then rerun with --yes.");
@@ -64,17 +61,20 @@ if (!yes) {
   process.exit(2);
 }
 
+/* ── what to restore, and where ────────────────────────────────────────────── */
+
 let snapshot;
-if (source === "--latest") {
+if (latest) {
   const newest = snapshots()[0];
   if (!newest) fail(`no snapshots in ${BACKUP_DIR}`);
   snapshot = join(BACKUP_DIR, newest);
 } else {
-  snapshot = existsSync(resolve(source)) ? resolve(source) : resolve(BACKUP_DIR, source);
-  if (!existsSync(snapshot)) fail(`snapshot not found: ${snapshot}`);
+  snapshot = resolve(source);
+  if (!existsSync(snapshot)) snapshot = join(BACKUP_DIR, basename(source));
+  if (!existsSync(snapshot)) fail(`snapshot not found: ${source}`);
 }
 
-const target = resolve(APP_DIR, dbArg || setting("DATABASE_PATH", "./data/shop.db"));
+const target = resolve(APP_DIR, setting("DATABASE_PATH", "./data/shop.db"));
 const images = join(BACKUP_DIR, "uploads");
 
 // Refuse before changing anything: a backup taken before the shop had images has
@@ -138,8 +138,8 @@ console.log(`          ${restored}`);
 if (moved.length) console.log(`previous  ${moved[0][1]}${moved.length > 1 ? " (+ -wal/-shm)" : ""} (rename back to undo)`);
 
 if (uploads) {
-  // set the live folder aside first, exactly like the database: nothing is
-  // overwritten in place, so the old images stay whole until you are sure
+  // same treatment as the database: nothing is overwritten in place, so the old
+  // images stay whole until you are sure
   const asideDir = `${UPLOAD_DIR}.before-restore-${at}`;
   let setAside = false;
   try {
