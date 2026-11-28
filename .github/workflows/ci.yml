@@ -52,4 +52,8 @@ jobs:
       # production build says nothing about whether the guard still works.
       - run: npm run check:site-url
 
+      # Backup and restore are the shop's only way back from a bad night, so they
+      # are drilled on throwaway copies in the temp folder on every push.
+      - run: npm run drill:backup
+
       - run: npm run build

@@ -103,6 +103,8 @@ The database is copied with `VACUUM INTO`, so the shop keeps serving while the c
 
 If the backup folder turns out to be on the same **physical disk** as `data/` (not merely another drive letter — C: and F: here are two partitions of one NVMe), the run also appends a `WARN backup folder is on the same physical disk as the data — both on disk 0 (…).` line to `backup.log` and stdout. The backup still succeeds; the warning is there so a same-drive copy is never mistaken for off-machine protection. On Windows the disk number comes from `Get-Partition`/`Get-Disk`, elsewhere from the filesystem device id, and the check is skipped silently if it cannot tell.
 
+`npm run drill:backup` exercises the whole thing — snapshot, image mirror, retention, restore with its undo copy, and every refusal — on throwaway copies in the OS temp folder; it never touches the live database, and CI runs it on every push.
+
 Every run appends one line to `backup.log` in the backup folder (`OK shop-20261128-023000.db 208 KiB orders=12 … uploads=37/6 MiB new=2 updated=1 keep=14 dir=…` or `FAILED …`) and exits non-zero on failure — including a failed image copy — so Task Scheduler records it.
 
 **Windows Task Scheduler** — daily at 02:30, run when the computer was off/sleeping (`/SC DAILY` only fires while the user is logged on; create it from an elevated prompt and set *Run whether user is logged on or not* if the server reboots unattended):

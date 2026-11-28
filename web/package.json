@@ -11,7 +11,8 @@
     "check:site-url": "node scripts/check-site-url.mjs",
     "csv": "node scripts/marketplace-csv.mjs",
     "backup:db": "node scripts/backup-db.mjs",
-    "restore:db": "node scripts/restore-db.mjs"
+    "restore:db": "node scripts/restore-db.mjs",
+    "drill:backup": "node scripts/drill-backup.mjs"
   },
   "dependencies": {
     "gray-matter": "^4.0.3",
