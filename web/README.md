@@ -7,7 +7,7 @@ npm run dev                     # http://localhost:3000
 npm run build && npm start      # production
 ```
 
-Requires **Node ≥ 22.13** (uses the built-in `node:sqlite`, no native dependencies).
+Requires **Node ≥ 26.11** — the shop uses the built-in `node:sqlite` (no native dependencies) under its current class name, `Database`, which Node introduced in 26.11.0 when it renamed `DatabaseSync` (DEP0210). The old name still works but is deprecated; 26.10 and earlier do not export `Database` at all.
 Data lives in `data/shop.db` (+ uploads in `data/uploads/`) — back this folder up.
 
 ## What's inside

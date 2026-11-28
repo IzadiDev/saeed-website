@@ -6,7 +6,7 @@
  * UPLOAD_DIR), then the development fallback next to the app — which sits on the
  * same disk as the database, so it only protects against mistakes.
  */
-import { DatabaseSync } from "node:sqlite";
+import { Database } from "node:sqlite";
 import { execFileSync } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, utimesSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -74,7 +74,7 @@ export function snapshots() {
 
 /** Reopen a file and prove it is a readable database. Returns "table=rows …". */
 export function verify(file) {
-  const db = new DatabaseSync(file, { readOnly: true });
+  const db = new Database(file, { readOnly: true });
   try {
     const check = db.prepare("PRAGMA integrity_check").get();
     if (!check || check.integrity_check !== "ok") throw new Error(`integrity_check: ${JSON.stringify(check)}`);

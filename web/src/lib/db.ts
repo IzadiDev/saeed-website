@@ -1,5 +1,5 @@
 import "server-only";
-import { DatabaseSync } from "node:sqlite";
+import { Database } from "./sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import type { PricedLine } from "./pricing";
@@ -9,12 +9,12 @@ import { newOrderId } from "./order-id";
    Swap for Postgres later by re-implementing the functions below. */
 
 const path = resolve(/*turbopackIgnore: true*/ process.env.DATABASE_PATH || "./data/shop.db");
-const g = globalThis as unknown as { __shopDb?: DatabaseSync };
+const g = globalThis as unknown as { __shopDb?: Database };
 
-export function db(): DatabaseSync {
+export function db(): Database {
   if (g.__shopDb) return g.__shopDb;
   mkdirSync(dirname(path), { recursive: true });
-  const d = new DatabaseSync(path);
+  const d = new Database(path);
   d.exec(`
     PRAGMA journal_mode = WAL;
     CREATE TABLE IF NOT EXISTS orders (

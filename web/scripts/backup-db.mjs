@@ -20,7 +20,7 @@
  * failed. Every run appends one line to <backup dir>/backup.log, plus a WARN
  * line while the backup folder shares a physical disk with the database.
  */
-import { DatabaseSync } from "node:sqlite";
+import { Database } from "node:sqlite";
 import { existsSync, mkdirSync, renameSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { BACKUP_DIR, DB_FILE, KEEP, UPLOAD_DIR, kib, log, mirrorUploads, snapshots, sqlPath, stamp, verify, warnSameDisk } from "./backup-shared.mjs";
@@ -49,7 +49,7 @@ try {
   const final = join(BACKUP_DIR, name);
   const part = `${final}.part`; // not matched by SNAPSHOT_RE, so a crash leaves no half snapshot behind
 
-  const db = new DatabaseSync(DB_FILE, { readOnly: true });
+  const db = new Database(DB_FILE, { readOnly: true });
   try {
     db.exec(`VACUUM INTO ${sqlPath(part)}`);
   } finally {

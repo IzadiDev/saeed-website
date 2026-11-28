@@ -1,5 +1,5 @@
 import "server-only";
-import { DatabaseSync } from "node:sqlite";
+import { Database } from "./sqlite";
 import { createReadStream, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -70,7 +70,7 @@ export function createSnapshot(): Snapshot {
   while (taken.has(`shop-${stamp(at)}.db`)) at = new Date(at.getTime() + 1000);
   const name = `shop-${stamp(at)}.db`;
   const target = join(DIR, name);
-  const db = new DatabaseSync(DB_FILE, { readOnly: true });
+  const db = new Database(DB_FILE, { readOnly: true });
   try {
     db.exec(`VACUUM INTO ${sqlPath(target)}`);
   } finally {
@@ -129,7 +129,7 @@ export async function createBundle(): Promise<Bundle> {
   const target = join(dir, "bundle.tar.gz");
   try {
     const dbCopy = join(dir, "shop.db");
-    const db = new DatabaseSync(DB_FILE, { readOnly: true });
+    const db = new Database(DB_FILE, { readOnly: true });
     try {
       db.exec(`VACUUM INTO ${sqlPath(dbCopy)}`);
     } finally {
