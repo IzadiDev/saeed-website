@@ -10,6 +10,9 @@
 .p-name a { color: inherit; }
 .qv-more { font-size: 13px; color: var(--gold); margin-top: -6px; }
 .empty-state { text-align: center; padding: 60px 0; display: grid; gap: 22px; justify-items: center; }
+/* 404: centre the block in the space between nav and footer instead of leaving a void */
+.nf { min-height: 52vh; align-content: center; }
+.nf p { max-width: 34em; line-height: 2.1; }
 .empty-state h1 { font-size: 28px; }
 
 /* ===== product page ===== */

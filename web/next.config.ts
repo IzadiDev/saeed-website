@@ -18,6 +18,21 @@ const nextConfig = {
   experimental: { serverActions: { bodySizeLimit: "6mb" } },
   async headers() {
     return [{
+      // Security headers for the whole shop. No Content-Security-Policy here: the app
+      // has no nonce plumbing for its inline scripts, and /sw.js below already sets its
+      // own policy — a second, wider CSP on the same response would fight it.
+      source: "/:path*",
+      headers: [
+        // Only honoured over HTTPS. `preload` is deliberately left out: it would commit
+        // every subdomain to HTTPS for years and is hard to undo.
+        { key: "Strict-Transport-Security", value: "max-age=31536000; includeSubDomains" },
+        { key: "X-Content-Type-Options", value: "nosniff" },
+        { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+        // clickjacking: nobody may frame the shop (gateways open a top-level redirect)
+        { key: "X-Frame-Options", value: "SAMEORIGIN" },
+        { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+      ],
+    }, {
       source: "/sw.js",
       headers: [
         { key: "Cache-Control", value: "no-cache, no-store, must-revalidate" },

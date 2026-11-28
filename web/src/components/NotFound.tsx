@@ -33,5 +33,5 @@ export function NotFound({ bare = false }: { bare?: boolean }) {
   );
   return bare
     ? <main className="offline">{body}</main>
-    : <main className="page"><div className="empty-state">{body}</div></main>;
+    : <main className="page"><div className="empty-state nf">{body}</div></main>;
 }
