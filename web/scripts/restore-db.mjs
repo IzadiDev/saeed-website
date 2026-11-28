@@ -4,13 +4,14 @@
  * Puts a verified snapshot back in place. The current files are renamed (not
  * deleted) to shop.before-restore-<stamp>.db (+ -wal/-shm), which is a complete
  * rollback copy, and if the restored copy fails verification they are moved back.
- * --uploads also copies the mirrored images back into data/uploads (older files
- * are overwritten, extras are left alone — the backup copy never deletes).
+ * --uploads also puts the mirrored images back, and does it the same way: the
+ * current data/uploads is renamed to data/uploads.before-restore-<stamp>/ before
+ * anything is copied, so a wrong image restore is undone by renaming it back.
  *
  * Run it with the app stopped: a running Node process holds the old file handle
  * and would keep writing to a database nobody reads any more.
  */
-import { copyFileSync, existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { APP_DIR, BACKUP_DIR, UPLOAD_DIR, kib, mirrorUploads, setting, snapshots, stamp, verify } from "./backup-shared.mjs";
 
@@ -74,6 +75,17 @@ if (source === "--latest") {
 }
 
 const target = resolve(APP_DIR, dbArg || setting("DATABASE_PATH", "./data/shop.db"));
+const images = join(BACKUP_DIR, "uploads");
+
+// Refuse before changing anything: a backup taken before the shop had images has
+// an empty mirror, and "restoring" it would replace a live media folder that the
+// database still points at. Checked here so a refusal leaves no half-restored site.
+if (uploads) {
+  const count = existsSync(images) ? readdirSync(images, { withFileTypes: true }).filter((e) => e.isFile()).length : 0;
+  if (!count) {
+    fail(`refused: ${images} holds ${existsSync(images) ? "no images" : "no images folder"}, so restoring it would replace ${UPLOAD_DIR} with nothing.\n  nothing was changed; rerun without --uploads to restore the database only.`);
+  }
+}
 
 /* ── restore ───────────────────────────────────────────────────────────────── */
 
@@ -90,7 +102,8 @@ console.log(`target    ${target}`);
 mkdirSync(dirname(target), { recursive: true });
 
 // move the live set aside first: instant, and it keeps the -wal data that a copy would split
-const aside = join(dirname(target), `shop.before-restore-${stamp(new Date())}.db`);
+const at = stamp(new Date());
+const aside = join(dirname(target), `shop.before-restore-${at}.db`);
 const moved = [];
 try {
   for (const suffix of ["", "-wal", "-shm"]) {
@@ -125,10 +138,24 @@ console.log(`          ${restored}`);
 if (moved.length) console.log(`previous  ${moved[0][1]}${moved.length > 1 ? " (+ -wal/-shm)" : ""} (rename back to undo)`);
 
 if (uploads) {
-  const images = join(BACKUP_DIR, "uploads");
-  if (!existsSync(images)) console.log(`images    ${images} does not exist — nothing copied`);
-  else {
+  // set the live folder aside first, exactly like the database: nothing is
+  // overwritten in place, so the old images stay whole until you are sure
+  const asideDir = `${UPLOAD_DIR}.before-restore-${at}`;
+  let setAside = false;
+  try {
+    mkdirSync(dirname(UPLOAD_DIR), { recursive: true });
+    if (existsSync(UPLOAD_DIR)) {
+      renameSync(UPLOAD_DIR, asideDir);
+      setAside = true;
+    }
     const r = mirrorUploads(images, UPLOAD_DIR);
-    console.log(`images    ${r.files} files (${kib(r.bytes)}) → ${UPLOAD_DIR}, new=${r.added} replaced=${r.updated}`);
+    console.log(`images    ${r.files} files (${kib(r.bytes)}) → ${UPLOAD_DIR}`);
+    if (setAside) console.log(`previous  ${asideDir} (rename back to undo)`);
+  } catch (e) {
+    try { rmSync(UPLOAD_DIR, { recursive: true, force: true }); } catch { /* best effort */ }
+    if (setAside) {
+      try { renameSync(asideDir, UPLOAD_DIR); } catch { /* best effort */ }
+    }
+    fail(`could not restore the images (${e.message}); the images folder was put back, the database is already restored`);
   }
 }
