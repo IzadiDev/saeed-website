@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Logo } from "@/components/Logo";
-import { CATS, type Category } from "@/data/catalog";
+import { BRAND, CATS, type Category } from "@/data/catalog";
+import { NotFoundTitle } from "@/components/NotFoundTitle";
 import { categoryPath } from "@/lib/seo";
 
 /**
@@ -12,6 +13,7 @@ export function NotFound({ bare = false }: { bare?: boolean }) {
   const cats = (Object.keys(CATS) as Category[]).map((k) => ({ href: categoryPath(k), label: CATS[k] }));
   const body = (
     <>
+      <NotFoundTitle text={`صفحه پیدا نشد | ${BRAND}`} />
       {bare && <Logo id="nf" />}
       <p className="eyebrow">خطای ۴۰۴</p>
       <h1>این صفحه پیدا نشد</h1>
