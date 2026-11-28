@@ -1,0 +1,25 @@
+# ─── Secrets and local env: never commit ───
+web/.env
+web/.env.local
+creds.txt
+
+# ─── Dependencies and build output ───
+web/node_modules/
+web/.next/
+web/out/
+web/next-env.d.ts
+
+# ─── Runtime data (SQLite database, WAL/SHM, uploads, backups, logs) ───
+web/data/*.db
+web/data/*.db-*
+web/data/backups/
+web/data/uploads/
+web/data/*.log
+
+# ─── Large local image dumps (design references, not source) ───
+screenshots/
+
+# ─── Tooling / OS ───
+.freebuff/
+.DS_Store
+Thumbs.db

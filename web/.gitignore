@@ -1,0 +1,9 @@
+node_modules
+.next
+next-env.d.ts
+data/*.db*
+data/backups/
+data/uploads/
+.env
+.env.local
+out
