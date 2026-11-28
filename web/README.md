@@ -88,6 +88,46 @@ Sections:
 - **Blog:** Markdown editor with preview
 - **Integrations:** status of each integration and the URLs to give each provider
 
+## Nightly database backup
+
+`npm run backup:db` writes a verified snapshot of `data/shop.db` **plus every admin-uploaded image** to the folder named by `SHOP_BACKUP_DIR` — set it to another disk, an external drive, a NAS mount or a synced cloud folder, never a folder inside `web/`.
+
+The database is copied with `VACUUM INTO`, so the shop keeps serving while the copy is made (`-wal` included, never a half-written file); the snapshot is then reopened and checked (`PRAGMA integrity_check` + every table's row count) before it keeps its name. `data/uploads/` is mirrored beside the snapshots in `uploads/` — only new or changed files, timestamps preserved — because the database stores just their `/media/…` references. Nothing is ever deleted from the mirror, so a restore of an older database still finds images that have since been removed from the shop. Only the newest **14** database snapshots stay.
+
+| Setting (env or `web/.env.local`) | Default | Meaning |
+|---|---|---|
+| `SHOP_BACKUP_DIR` | `../summerskin-db-backups` | backup location: env, then `.env.local`, then this dev fallback — which is on the **same disk** as the database, so set it to another volume, an external drive, a NAS mount or a synced folder |
+| `SHOP_BACKUP_KEEP` | `14` | how many database snapshots to keep (images are mirrored, not versioned) |
+| `DATABASE_PATH` | `./data/shop.db` | read the same value the app uses |
+| `UPLOAD_DIR` | `./data/uploads` | images to mirror; read the same value the app uses |
+
+If the backup folder turns out to be on the same **physical disk** as `data/` (not merely another drive letter — C: and F: here are two partitions of one NVMe), the run also appends a `WARN backup folder is on the same physical disk as the data — both on disk 0 (…).` line to `backup.log` and stdout. The backup still succeeds; the warning is there so a same-drive copy is never mistaken for off-machine protection. On Windows the disk number comes from `Get-Partition`/`Get-Disk`, elsewhere from the filesystem device id, and the check is skipped silently if it cannot tell.
+
+Every run appends one line to `backup.log` in the backup folder (`OK shop-20261128-023000.db 208 KiB orders=12 … uploads=37/6 MiB new=2 updated=1 keep=14 dir=…` or `FAILED …`) and exits non-zero on failure — including a failed image copy — so Task Scheduler records it.
+
+**Windows Task Scheduler** — daily at 02:30, run when the computer was off/sleeping (`/SC DAILY` only fires while the user is logged on; create it from an elevated prompt and set *Run whether user is logged on or not* if the server reboots unattended):
+
+```text
+schtasks /Create /TN "Summerskin shop.db nightly backup" /SC DAILY /ST 02:30 /F ^
+  /TR "\"C:\Program Files\nodejs\node.exe\" \"<project>\web\scripts\backup-db.mjs\""
+```
+
+macOS/Linux: `30 2 * * * cd /srv/summerskin/web && /usr/bin/node scripts/backup-db.mjs >> ../summerskin-db-backups/cron.log 2>&1` in `crontab -e`.
+
+### Restore
+
+Stop the app first (a running Node process keeps the old file handle), then:
+
+```bash
+cd web
+npm run restore:db -- --latest --yes --uploads
+# or a specific file:
+npm run restore:db -- /path/to/backups/shop-20261128-023000.db --yes --uploads
+npm start
+```
+
+The script verifies the snapshot, renames the current `shop.db` + `shop.db-wal` + `shop.db-shm` to `shop.before-restore-<stamp>.db…` (your undo copy, with its WAL intact), copies the snapshot into place and verifies the result. `--uploads` then copies the mirrored images back into `data/uploads` (older files are overwritten, files that are already there stay). Then check the admin panel (a recent order, the product list, a product photo). Undo: stop the app and rename `shop.before-restore-<stamp>.db → shop.db`, `.db-wal → shop.db-wal`, `.db-shm → shop.db-shm`; images are additive, so a wrong restore leaves at worst a few extra files.
+
 ## Deploying behind nginx (required for rate limits)
 
 Login, coupon, "notify me" and checkout limits are per visitor IP. Put the app behind nginx (or another reverse proxy) and pass the real IP:
@@ -112,5 +152,5 @@ Run a **single** Node process (checkout reservations use an in-process lock; see
 - [ ] SMS provider and templates configured
 - [ ] Gateway credentials set and gateway flows compared with each official document; one real low-value test payment each
 - [ ] Torob URLs registered; webhook token set
-- [ ] `data/` folder is backed up
+- [ ] nightly backup task installed (see *Nightly database backup*), its `backup.log` shows `OK`, and `SHOP_BACKUP_DIR` is on a different volume/disk from `data/`
 - [ ] nginx passes `X-Real-IP` (see above); only one app process
