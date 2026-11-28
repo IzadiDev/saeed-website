@@ -1,7 +1,7 @@
-# Typecheck and build the shop on every push and pull request, with a public
-# SITE_URL, plus a check that the build still refuses a localhost one — the
-# fail-closed guard is the reason a wrong origin cannot ship, and a passing build
-# says nothing about whether that guard still works. Nothing is deployed here.
+# Typecheck and build the shop on every push and pull request with a public
+# SITE_URL, and prove the fail-closed SITE_URL guard with a one-second source-level
+# check (npm run check:site-url) rather than a second production build. Nothing is
+# deployed from here.
 name: CI
 
 on:
@@ -10,31 +10,34 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   web:
-    name: web — typecheck, build, SITE_URL guard
+    name: web — typecheck, SITE_URL guard, build
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: web
     env:
-      # All the build needs is a public https origin (src/lib/site.ts refuses to
-      # bake a localhost/LAN canonical, sitemap, JSON-LD or callback URL into a
-      # production build). Set a repository variable SITE_URL to bake the real
+      # The build only needs a public https origin: src/lib/site.ts refuses to bake
+      # a localhost/LAN canonical, sitemap, JSON-LD or callback URL into a
+      # production build. Set a repository variable SITE_URL to bake the real
       # domain into build artifacts.
       SITE_URL: ${{ vars.SITE_URL || 'https://summerskin.example' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          # engines allow >=22.13; 24 is the LTS that ships node:sqlite without a
-          # flag, so the build never depends on an experimental switch
-          node-version: 24
+          # 26 is the Active LTS and the version this shop is developed on; the
+          # engines floor is only >=22.13, where node:sqlite already needs no flag.
+          node-version: 26
           cache: npm
           cache-dependency-path: web/package-lock.json
 
@@ -42,23 +45,10 @@ jobs:
 
       - run: npm run typecheck
 
-      - run: npm run build
+      # Builds nothing: loads src/lib/site.ts through Node's type stripping and
+      # asserts the decisions the guard makes (localhost/LAN/malformed origins
+      # refused, public origin accepted, escape hatches still honoured). A passing
+      # production build says nothing about whether the guard still works.
+      - run: npm run check:site-url
 
-      - name: SITE_URL guard still fails a production build
-        env:
-          SITE_URL: http://localhost:3000
-        run: |
-          set +e
-          npm run build > ../guard.log 2>&1
-          status=$?
-          set -e
-          if [ "$status" -eq 0 ]; then
-            echo "::error::a production build with a localhost SITE_URL succeeded — the fail-closed guard is broken"
-            exit 1
-          fi
-          if ! grep -q "cannot be published" ../guard.log; then
-            echo "::error::the build failed, but not at the SITE_URL guard:"
-            tail -30 ../guard.log
-            exit 1
-          fi
-          echo "build refused a localhost SITE_URL, as designed"
+      - run: npm run build
