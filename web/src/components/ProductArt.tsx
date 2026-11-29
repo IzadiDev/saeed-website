@@ -2,20 +2,42 @@
 import { useId } from "react";
 import type { ArtSpec } from "@/data/catalog";
 
+/** Widths the image optimizer will answer for: next.config.ts pins imageSizes
+ *  up to 384, the rest are Next's own deviceSizes. Nothing wider than the file
+ *  itself is offered, so the browser never asks for an upscale. */
+const WIDTHS = [128, 256, 384, 640, 750, 828, 1080, 1200];
+const opt = (url: string, w: number) => `/_next/image?url=${encodeURIComponent(url)}&w=${w}&q=75`;
+
 /** Real photo when available, otherwise a procedural SVG illustration. */
-export function ProductArt({ p }: { p: ArtSpec & { img?: string; name?: string } }) {
-  if (p.img)
+export function ProductArt({ p, sizes = "(max-width: 560px) 45vw, 260px", priority = false }: {
+  p: ArtSpec & { img?: string; name?: string; imgW?: number; imgH?: number };
+  /** How wide this photo is drawn, so a phone fetches a phone-sized copy. */
+  sizes?: string;
+  /** The photo is the first thing on screen (product page): fetch it first. */
+  priority?: boolean;
+}) {
+  if (p.img) {
+    const widths = p.imgW ? WIDTHS.filter((w) => w <= p.imgW!) : WIDTHS;
+    const list = widths.length ? widths : [WIDTHS[WIDTHS.length - 1]];
     return (
       <>
         {/* 32px copy for the blurred backdrop: ~700 bytes instead of the full photo */}
-        <span
-          className="ph-fill"
-          aria-hidden="true"
-          style={{ backgroundImage: `url("/_next/image?url=${encodeURIComponent(p.img)}&w=32&q=75")` }}
+        <span className="ph-fill" aria-hidden="true" style={{ backgroundImage: `url(${opt(p.img, 32)})` }} />
+        <img
+          src={p.img}
+          srcSet={list.map((w) => `${opt(p.img!, w)} ${w}w`).join(", ")}
+          sizes={sizes}
+          /* the file's own pixels, so the box is reserved before the bytes arrive */
+          width={p.imgW}
+          height={p.imgH}
+          alt={p.name ?? ""}
+          loading={priority ? "eager" : "lazy"}
+          fetchPriority={priority ? "high" : "auto"}
+          decoding="async"
         />
-        <img src={p.img} alt={p.name ?? ""} loading="lazy" decoding="async" />
       </>
     );
+  }
   return <Bottle spec={p} />;
 }
 

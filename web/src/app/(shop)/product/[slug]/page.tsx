@@ -69,7 +69,8 @@ export default async function ProductPage(props: Props) {
       <nav className="crumbs"><Link href="/">خانه</Link> / <Link href={categoryPath(p.cat)}>{CATS[p.cat]}</Link> / <span>{p.name}</span></nav>
       <section className="pd">
         <div className={`pd-art qv-art ${p.img ? "photo" : ""}`} style={{ ["--glow" as string]: p.glow }}>
-          <ProductArt p={p} />
+          {/* the LCP element of this page: fetched first, and sized for the column it fills */}
+          <ProductArt p={p} sizes="(max-width: 760px) 92vw, 520px" priority />
           <WishButton id={p.id} name={p.name} />
           {p.soon ? <span className="badge soon">به‌زودی</span> : p.out ? <span className="badge out">ناموجود</span> : off > 0 && <span className={`badge ${p.saleEnds ? "deal" : ""}`}>{p.saleEnds ? "⚡ " : ""}{fa(off)}٪</span>}
         </div>

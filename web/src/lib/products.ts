@@ -1,6 +1,7 @@
 import "server-only";
 import { SEED_PRODUCTS, SEED_SLUGS, type Product } from "@/data/catalog";
 import { db } from "./db";
+import { imageSize } from "./imageSize";
 import { slugify } from "./slug";
 
 /* Products live in SQLite (editable in the admin panel). On first run the
@@ -61,6 +62,10 @@ export function applySale(p: Product, now = Date.now()): Product {
 
 const toProduct = (r: Row, rt?: Map<number, { avg: number; count: number }>, raw = false): Product => {
   const p: Product = { ...JSON.parse(r.data_json), id: r.id, hidden: !!r.hidden, added: r.added, updated: r.updated };
+  // computed from the file, never trusted from storage (it is not part of ProductInput)
+  delete p.imgW; delete p.imgH;
+  const shot = imageSize(p.img);
+  if (shot) { p.imgW = shot.w; p.imgH = shot.h; }
   const x = rt?.get(r.id);
   if (x) p.rating = x; else delete p.rating;
   if (!raw) applySale(p);
@@ -101,7 +106,7 @@ export function getProductBySlug(slugOrId: string): Product | null {
   return r ? toProduct(r, ratings()) : null;
 }
 
-export type ProductInput = Omit<Product, "id" | "added" | "updated" | "rating" | "autoOut" | "saleEnds" | "saleStarts">;
+export type ProductInput = Omit<Product, "id" | "added" | "updated" | "rating" | "autoOut" | "saleEnds" | "saleStarts" | "imgW" | "imgH">;
 
 /** Returns an error message if the barcode is already on another product (Snapp
  *  Market matches items by it, so duplicates would ship the wrong SKU). */

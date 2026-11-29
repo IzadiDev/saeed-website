@@ -11,7 +11,7 @@ import { prefersReducedMotion } from "./motion";
 import { useCatalog } from "@/components/Catalog";
 
 /* ---------------- types ---------------- */
-export type CartArt = ArtSpec & { img?: string; name?: string };
+export type CartArt = ArtSpec & { img?: string; name?: string; imgW?: number; imgH?: number };
 export interface CartLine { id: string; name: string; price: number; art: CartArt; qty: number }
 export type AddInput = Omit<CartLine, "qty">;
 type FromEl = { getBoundingClientRect(): DOMRect } | null | undefined;
@@ -157,5 +157,5 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 /** Helper: cart payload for a catalog product. */
 export const productLine = (p: { id: number; name: string; price: number } & CartArt): AddInput => ({
   id: String(p.id), name: p.name, price: p.price,
-      art: { name: p.name, img: p.img, shape: p.shape, shade: p.shade, color: p.color },
+      art: { name: p.name, img: p.img, imgW: p.imgW, imgH: p.imgH, shape: p.shape, shade: p.shade, color: p.color },
 });

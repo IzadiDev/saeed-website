@@ -26,6 +26,10 @@ export interface Product extends ArtSpec {
   name: string;
   desc: string;
   img?: string;
+  /** Real pixel size of `img`, read from the file on load (never stored). Lets the
+   *  card reserve the photo's box before it arrives, so nothing jumps. */
+  imgW?: number;
+  imgH?: number;
   price: number;
   old?: number;
   out?: boolean;

@@ -20,6 +20,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Database } from "node:sqlite";
+import sharp from "sharp";
 
 const APP = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SITE_URL = process.env.SITE_URL || "https://summerskin.example";
@@ -126,10 +127,12 @@ try {
 
   // on a fresh database the first product page is what seeds the catalogue
   await fetch(`${site}/p/1`, { signal: AbortSignal.timeout(60_000) }).catch(() => {});
+  // one with a photo, because the photo markup is part of what this checks
   const product = get(
-    `SELECT id, json_extract(data_json,'$.name') AS name FROM products
+    `SELECT id, json_extract(data_json,'$.name') AS name, json_extract(data_json,'$.img') AS img FROM products
       WHERE hidden = 0 AND json_extract(data_json,'$.price') > 0
         AND json_extract(data_json,'$.out') IS NULL AND json_extract(data_json,'$.soon') IS NULL
+        AND json_extract(data_json,'$.img') IS NOT NULL
       ORDER BY id LIMIT 1`,
   );
   need(!!product, "the catalogue has a product to open", JSON.stringify(product));
@@ -139,6 +142,25 @@ try {
   check(page.status === 200, "a product page renders", `status ${page.status}`);
   check((page.headers.get("content-type") ?? "").includes("text/html"), "…as HTML", page.headers.get("content-type"));
   check(html.includes(String(product.name)), "…carrying that product's own name", `name not found in ${html.length} bytes`);
+
+  // The photo has to say how big it is and offer sized copies: without the size the
+  // box stays empty until the bytes land (everything below it jumps as each photo
+  // arrives), and without the srcset a phone downloads the desktop file.
+  const photo = /<img\b[^>]*\bsrcset="([^"]+)"[^>]*>/i.exec(html)?.[0] ?? "";
+  const dims = /width="(\d+)" height="(\d+)"/i.exec(photo);
+  const file = join(APP, "public", String(product.img).replace(/^\/+/, ""));
+  const real = existsSync(file) ? await sharp(file).metadata() : null;
+  check(!!photo && !!dims && !!real && Number(dims[1]) === real.width && Number(dims[2]) === real.height,
+    "the product photo carries the file's own pixel size", photo || "no <img srcset> on the page");
+
+  const candidate = /(\/_next\/image\?[^"\s,]+) (\d+)w/i.exec(photo);
+  check(!!candidate, "…and lists optimized copies at fixed widths", photo);
+  if (candidate) {
+    const copy = await fetch(site + candidate[1].replace(/&amp;/g, "&"));
+    check(copy.status === 200 && (copy.headers.get("content-type") ?? "").startsWith("image/"),
+      "…that the image optimizer actually serves", `${candidate[2]}w → ${copy.status} ${copy.headers.get("content-type")}`);
+    await copy.arrayBuffer();
+  }
 
   const ordersBefore = Number(get("SELECT count(*) AS n FROM orders").n);
   const empty = await fetch(`${site}/api/checkout`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
