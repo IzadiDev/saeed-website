@@ -1,7 +1,6 @@
-# Typecheck and build the shop on every push and pull request with a public
-# SITE_URL, and prove the fail-closed SITE_URL guard with a one-second source-level
-# check (npm run check:site-url) rather than a second production build. Nothing is
-# deployed from here.
+# The pipeline lives in one list, web/scripts/verify.mjs, and runs the same way
+# here and on a laptop: typecheck, check:site-url, drill:backup, drill:payment,
+# build, smoke:prod, stopping at the first failure. Nothing is deployed from here.
 name: CI
 
 on:
@@ -19,16 +18,16 @@ concurrency:
 
 jobs:
   web:
-    name: web — typecheck, guards and drills, build
+    name: web — npm run verify
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: web
     env:
-      # The build only needs a public https origin: src/lib/site.ts refuses to bake
-      # a localhost/LAN canonical, sitemap, JSON-LD or callback URL into a
-      # production build. Set a repository variable SITE_URL to bake the real
-      # domain into build artifacts.
+      # verify passes this to every step. The build only needs a public https
+      # origin: src/lib/site.ts refuses to bake a localhost/LAN canonical, sitemap,
+      # JSON-LD or callback URL into a production build. Set a repository variable
+      # SITE_URL to bake the real domain into build artifacts.
       SITE_URL: ${{ vars.SITE_URL || 'https://summerskin.example' }}
     steps:
       - uses: actions/checkout@v7
@@ -44,27 +43,10 @@ jobs:
 
       - run: npm ci
 
-      - run: npm run typecheck
-
-      # Builds nothing: loads src/lib/site.ts through Node's type stripping and
-      # asserts the decisions the guard makes (localhost/LAN/malformed origins
-      # refused, public origin accepted, escape hatches still honoured). A passing
-      # production build says nothing about whether the guard still works.
-      - run: npm run check:site-url
-
-      # Backup and restore are the shop's only way back from a bad night, so they
-      # are drilled on throwaway copies in the temp folder on every push.
-      - run: npm run drill:backup
-
-      # Checkout → gateway → callback → paid, on a throwaway database with a
-      # fake ZarinPal on localhost: no account, no credentials, no network. It
-      # boots the app once (before the build, so the build keeps a clean .next).
-      - run: npm run drill:payment
-
-      - run: npm run build
-
-      # Serves that build the way a host will — over HTTP, on a loopback port,
-      # against a throwaway database — because a build that compiles says nothing
-      # about whether the app answers, renders a product page or refuses a cart
-      # with no usable gateway. Stops the server and removes the copy itself.
-      - run: npm run smoke:prod
+      # One step, because the order inside it is the point. check:site-url proves
+      # the fail-closed SITE_URL guard in a second instead of a second build; the
+      # drills exercise backup/restore and a whole checkout → gateway → callback →
+      # paid run on throwaway copies; the build is followed by smoke:prod, which
+      # serves that build over HTTP and asks it for a product page and two refused
+      # checkouts. Run it before you push: npm run verify.
+      - run: npm run verify
