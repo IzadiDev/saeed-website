@@ -335,6 +335,18 @@ try {
   const receiptHtml = await receipt.text();
   check(receipt.status === 200 && /پرداخت/.test(receiptHtml), "the order page renders for the buyer", String(receipt.status));
 
+  /* the receipt goes out through the SMS layer (console provider here), not just onto a page */
+  const receiptSms = await (async () => {
+    for (let i = 0; i < 24; i++) {
+      const rows = all(dbFile, "SELECT kind, phone, ok, text FROM sms_log WHERE kind = 'order_paid'");
+      if (rows.length) return rows;
+      await sleep(250);
+    }
+    return [];
+  })();
+  check(receiptSms.length === 1 && Number(receiptSms[0].ok) === 1 && receiptSms[0].phone === paid.phone,
+    "paying texts the buyer exactly one receipt", JSON.stringify(receiptSms[0] ?? "no order_paid row"));
+
   /* ---- a refreshed or replayed callback changes nothing ---- */
   const verifiesBeforeReplay = gateway.verifies.length;
   const again = await callback({ Authority: authority, Status: "OK", order: o1.id });
@@ -448,11 +460,34 @@ try {
     "the sweep timer closes a lapsed order on its own, with no checkout and no monitor read",
     `${tickOrder?.status} / actor=${tickEvent?.actor} after ${Math.round((Date.now() - tickStart) / 1000)}s, tick=${SWEEP_MS / 1000}s`);
 
+  /* ---- the last stretch of the window gets one nudge, while paying is still possible ---- */
+  const soonId = "SSREMINDER01";
+  const soonAt = new Date(Date.now() - 25 * 60_000).toISOString(); // five minutes left of the 30-minute window
+  run(dbFile, `INSERT INTO orders (id, created_at, updated_at, status, provider, customer_name, phone, city, address, postal_code, subtotal, shipping, total, items_json)
+    VALUES (?, ?, ?, 'pending', 'zarinpal', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    soonId, soonAt, soonAt, "خریدار در آستانه پایان", "09120000003", "تهران", "خیابان نزدیک، پلاک ۳", "1234567890", 100, 0, 100, "[]");
+  const nudgeStart = Date.now();
+  while (Date.now() - nudgeStart < SWEEP_MS + 20_000 && !order(soonId).reminded_at) await sleep(500);
+  const soon = order(soonId);
+  const soonSms = all(dbFile, "SELECT phone, ok, text FROM sms_log WHERE phone = ? AND kind = 'cart'", "09120000003");
+  const soonEvent = all(dbFile, "SELECT note, actor FROM order_events WHERE order_id = ? AND type = 'reminder'", soonId)[0];
+  check(soon.status === "pending" && !!soon.reminded_at,
+    "a shopper whose payment window is about to close is reminded, and the order stays open",
+    `${soon.status} after ${Math.round((Date.now() - nudgeStart) / 1000)}s`);
+  check(soonSms.length === 1 && Number(soonSms[0].ok) === 1 && /\/r\//.test(String(soonSms[0].text)),
+    "…with one SMS carrying the link that refills their cart", JSON.stringify(soonSms[0] ?? "no cart row"));
+  check(/مهلت پرداخت/.test(String(soonEvent?.note ?? "")) && soonEvent?.actor === "system",
+    "…recorded on the order's timeline as sent by the system", `${soonEvent?.actor}: ${soonEvent?.note}`);
+
   /* ---- nothing but paid orders moved stock ---- */
   const moves = all(dbFile, "SELECT order_id, delta, reason FROM stock_moves ORDER BY id");
   const paidIds = [o1.id, holdLast.body.orderId];
   check(moves.length === 2 && moves.every((m) => m.reason === "sale" && paidIds.includes(m.order_id)), "only the paid orders moved stock", JSON.stringify(moves));
   check(moves.reduce((s, m) => s + Number(m.delta), 0) === -STOCK, "…by exactly the units sold", JSON.stringify(moves));
+
+  check(all(dbFile, "SELECT id FROM sms_log WHERE phone = '09120000003'").length === 1,
+    "the reminder is not repeated on later ticks",
+    `${all(dbFile, "SELECT id FROM sms_log WHERE phone = '09120000003'").length} message(s)`);
 
   /* ---- the live database was never touched ---- */
   if (liveOrdersBefore !== null) {

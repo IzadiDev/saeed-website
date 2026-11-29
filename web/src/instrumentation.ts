@@ -4,7 +4,7 @@ export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs" || process.env.DISABLE_TIMERS === "true") return;
   const g = globalThis as unknown as { __recoveryTimer?: NodeJS.Timeout };
   if (g.__recoveryTimer) return;
-  const { sweepAbandoned } = await import("./lib/recovery");
+  const { sweepAbandoned, sweepEndingSoon } = await import("./lib/recovery");
   const tick = () => sweepAbandoned().then((n) => { if (n) console.log(`[recovery] sent ${n} cart reminder(s)`); }).catch((e) => console.error("[recovery]", e));
   const every = Number(process.env.RECOVERY_INTERVAL_MS) || 5 * 60_000; // override only for tests
   g.__recoveryTimer = setInterval(tick, every);
@@ -21,6 +21,8 @@ export async function register() {
     } catch (e) {
       console.error("[payment]", e);
     }
+    // a shopper still inside the window can still pay, so nudge them before it shuts
+    sweepEndingSoon().then((n) => { if (n) console.log(`[payment] reminded ${n} shopper(s) before their window closed`); }).catch((e) => console.error("[payment]", e));
   };
   const payEvery = Number(process.env.PAYMENT_SWEEP_INTERVAL_MS) || 60_000; // override only for tests
   setInterval(payTick, payEvery).unref?.();

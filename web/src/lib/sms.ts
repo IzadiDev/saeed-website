@@ -20,8 +20,8 @@ function envFallback(): SmsConfig {
   const creds: SmsConfig["creds"] = {};
   if (process.env.KAVENEGAR_API_KEY) creds.kavenegar = { apiKey: process.env.KAVENEGAR_API_KEY, sender: process.env.KAVENEGAR_SENDER ?? "" };
   if (process.env.SMSIR_API_KEY) creds.smsir = { apiKey: process.env.SMSIR_API_KEY, sender: process.env.SMSIR_LINE ?? "" };
-  const tpl = (k: SmsKind) => (p === "kavenegar" ? { otp: process.env.KAVENEGAR_OTP_TEMPLATE, status: process.env.KAVENEGAR_STATUS_TEMPLATE, restock: process.env.KAVENEGAR_RESTOCK_TEMPLATE, cart: process.env.KAVENEGAR_CART_TEMPLATE }
-    : p === "smsir" ? { otp: process.env.SMSIR_OTP_TEMPLATE_ID, status: process.env.SMSIR_STATUS_TEMPLATE_ID, restock: process.env.SMSIR_RESTOCK_TEMPLATE_ID, cart: process.env.SMSIR_CART_TEMPLATE_ID } : {} as Record<string, string | undefined>)[k] ?? "";
+  const tpl = (k: SmsKind) => (p === "kavenegar" ? { otp: process.env.KAVENEGAR_OTP_TEMPLATE, order_paid: process.env.KAVENEGAR_PAID_TEMPLATE, status: process.env.KAVENEGAR_STATUS_TEMPLATE, restock: process.env.KAVENEGAR_RESTOCK_TEMPLATE, cart: process.env.KAVENEGAR_CART_TEMPLATE }
+    : p === "smsir" ? { otp: process.env.SMSIR_OTP_TEMPLATE_ID, order_paid: process.env.SMSIR_PAID_TEMPLATE_ID, status: process.env.SMSIR_STATUS_TEMPLATE_ID, restock: process.env.SMSIR_RESTOCK_TEMPLATE_ID, cart: process.env.SMSIR_CART_TEMPLATE_ID } : {} as Record<string, string | undefined>)[k] ?? "";
   return { provider: SMS_PROVIDERS.some((x) => x.id === p) ? p : "console", creds, adminPhones: "",
     messages: Object.fromEntries(SMS_TYPES.map((t) => [t.kind, { enabled: t.defaultEnabled, mode: "pattern", template: tpl(t.kind), text: t.defaultText }])) as SmsConfig["messages"] };
 }

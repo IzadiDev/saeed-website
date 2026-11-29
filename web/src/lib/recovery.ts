@@ -1,5 +1,5 @@
 import "server-only";
-import { addEvent, db, getOrder, getSetting, setSetting, type Order } from "./db";
+import { addEvent, db, getOrder, getSetting, PAYMENT_HOLD_MS, setSetting, type Order } from "./db";
 import { orderKey } from "./orderKey";
 import { sendCartSms, smsReady } from "./sms";
 import { SITE_URL } from "./site";
@@ -42,13 +42,13 @@ export function dueReminders(s = recoverySettings()): Order[] {
   return rows.map((r) => getOrder(String(r.id))!).filter(Boolean);
 }
 
-export async function sendReminder(o: Order, actor = "system"): Promise<string | null> {
+export async function sendReminder(o: Order, actor = "system", note = "پیامک یادآوری سبد خرید"): Promise<string | null> {
   if (!smsReady("cart")) return "قالب پیامک یادآوری سبد تنظیم نشده است";
   const link = `${SITE_URL.replace(/\/$/, "")}${resumePath(o.id)}`;
   try { await sendCartSms(o.customer.phone, o.customer.name.split(/\s+/)[0] ?? "", link); }
   catch (e) { return `ارسال ناموفق: ${(e as Error).message}`; }
   db().prepare("UPDATE orders SET reminded_at = ? WHERE id = ?").run(new Date().toISOString(), o.id);
-  addEvent(o.id, "reminder", null, "پیامک یادآوری سبد خرید", actor);
+  addEvent(o.id, "reminder", null, note, actor);
   return null;
 }
 
@@ -60,6 +60,36 @@ export async function sweepAbandoned(): Promise<number> {
   running = true;
   let n = 0;
   try { for (const o of dueReminders(s)) if (!(await sendReminder(o))) n++; }
+  finally { running = false; }
+  return n;
+}
+
+/** How long before the payment window shuts a shopper is nudged: long enough to pay, short enough to be about this order. */
+export const REMIND_AHEAD_MS = 8 * 60_000;
+
+/** Pending orders inside the last stretch of their payment window — the ones whose cart still exists. */
+export function endingSoon(): Order[] {
+  const rows = db().prepare(`
+    SELECT o.id FROM orders o
+    WHERE o.status = 'pending' AND o.reminded_at IS NULL
+      -- inside the final REMIND_AHEAD_MS of the same window the sweep will close
+      AND o.created_at <= ? AND o.created_at > ?
+      AND NOT EXISTS (SELECT 1 FROM orders x WHERE x.phone = o.phone AND x.seq > o.seq)
+      AND NOT EXISTS (SELECT 1 FROM orders x WHERE x.phone = o.phone AND x.status = 'paid' AND x.created_at > ?)
+      AND NOT EXISTS (SELECT 1 FROM orders x WHERE x.phone = o.phone AND x.reminded_at > ?)
+    ORDER BY o.seq LIMIT 50`)
+    .all(iso(PAYMENT_HOLD_MS - REMIND_AHEAD_MS), iso(PAYMENT_HOLD_MS), iso(24 * H), iso(7 * 24 * H)) as Row[];
+  return rows.map((r) => getOrder(String(r.id))!).filter(Boolean);
+}
+
+/* Not gated by inSendingHours: this is about an order the shopper placed minutes ago
+   and can still pay, not a marketing blast — skipping it would just lose the sale. */
+export async function sweepEndingSoon(): Promise<number> {
+  const s = recoverySettings();
+  if (running || !s.enabled || !smsReady("cart")) return 0;
+  running = true;
+  let n = 0;
+  try { for (const o of endingSoon()) if (!(await sendReminder(o, "system", "یادآوری پیش از پایان مهلت پرداخت"))) n++; }
   finally { running = false; }
   return n;
 }
