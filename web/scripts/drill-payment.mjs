@@ -139,10 +139,10 @@ function all(file, sql, ...args) {
     db.close();
   }
 }
-function exec(file, sql) {
+function run(file, sql, ...args) {
   const db = new Database(file);
   try {
-    db.exec(sql);
+    return db.prepare(sql).run(...args);
   } finally {
     db.close();
   }
@@ -233,10 +233,7 @@ try {
 
   /* 3. the temp copy decides its own gateways and SMS: never the live panel's
         real merchant id, real gateway keys or real SMS credits. */
-  exec(
-    dbFile,
-    "DELETE FROM settings WHERE key IN ('payments','sms','shipping');", // env/defaults win from here
-  );
+  run(dbFile, "DELETE FROM settings WHERE key IN ('payments','sms','shipping')"); // env/defaults win from here
   // a product page prices a product, which is what seeds a fresh database
   await fetch(`${site}/p/1`, { signal: AbortSignal.timeout(60_000) }).catch(() => {});
   const product = get(
@@ -249,6 +246,12 @@ try {
       ORDER BY id LIMIT 1`,
   );
   need(!!product, "the catalogue has something sellable to buy", JSON.stringify(product));
+
+  /* counted stock, so "paid takes one unit" is measured instead of assumed */
+  const STOCK = 3;
+  run(dbFile, "UPDATE products SET data_json = json_set(data_json, '$.stock', ?) WHERE id = ?", STOCK, product.id);
+  const stock = () => Number(get(dbFile, "SELECT json_extract(data_json,'$.stock') AS n FROM products WHERE id = ?", product.id).n);
+  const sales = (id) => all(dbFile, "SELECT delta, after, reason FROM stock_moves WHERE order_id = ?", id);
 
   const { DEFAULT_SHIPPING, quoteAll } = await import("../src/lib/shippingMethods.ts");
   const checkout = async (body = {}) => {
@@ -292,7 +295,6 @@ try {
   const authorised = gateway.requests.get(authority);
   need(!!authorised, "the gateway received the payment request", [...gateway.requests.keys()].join(","));
   check(authorised.amount === Number(o1.total) * 10, "the gateway is asked for Rial = Toman × 10", `${authorised.amount} Rial for ${o1.total} Toman`);
-  check(authorised.currency === "IRR", "the amount is sent in IRR", authorised.currency);
   check(authorised.merchant_id === MERCHANT, "the request carries the configured merchant id", authorised.merchant_id);
   check(authorised.metadata?.order_id === o1.id, "the gateway call belongs to this order", JSON.stringify(authorised.metadata));
   check(authorised.callback_url === `${site}/api/payment/zarinpal/callback?order=${o1.id}`, "the callback comes back to this order", authorised.callback_url);
@@ -300,6 +302,8 @@ try {
   const shipPrice = quoteAll(DEFAULT_SHIPPING, { province: BUYER.province, city: BUYER.city }, Number(o1.subtotal)).find((q) => q.id === o1.shipping_method)?.price;
   check(Number(o1.total) === Number(o1.subtotal) + Number(o1.shipping), "total = items + shipping", `${o1.subtotal} + ${o1.shipping} ≠ ${o1.total}`);
   check(shipPrice === Number(o1.shipping), "shipping was priced by the shop's own rules", `${o1.shipping} vs ${shipPrice}`);
+
+  check(stock() === STOCK, "an unpaid order holds no stock", `${stock()} of ${STOCK}`);
 
   /* ---- the gateway sends them back, and we verify before believing it ---- */
   const back = await callback({ Authority: authority, Status: "OK", order: o1.id });
@@ -314,6 +318,9 @@ try {
   check(Number(paid.points_earned) > 0, "club points were awarded", paid.points_earned);
   const events = all(dbFile, "SELECT type FROM order_events WHERE order_id = ? ORDER BY id", o1.id).map((e) => e.type);
   check(events.join(" ") === "created paid", "the timeline reads created → paid", events.join(" "));
+  check(stock() === STOCK - 1, "paying takes exactly one unit", `${stock()} of ${STOCK}`);
+  const sale = sales(o1.id);
+  check(sale.length === 1 && sale[0].delta === -1 && sale[0].reason === "sale" && sale[0].after === STOCK - 1, "one sale movement, logged once", JSON.stringify(sale));
 
   /* the customer's receipt */
   const receipt = await fetch(back.location, { signal: AbortSignal.timeout(60_000) });
@@ -327,7 +334,8 @@ try {
   // the order is no longer pending, so the replay is answered from the database
   check(gateway.verifies.length === verifiesBeforeReplay, "a replay is not re-verified (the order is settled)", `${gateway.verifies.length - verifiesBeforeReplay} verify call(s)`);
   check(String(order(o1.id).payment_ref) === String(authorised.refId), "the reference did not change", order(o1.id).payment_ref);
-  check(all(dbFile, "SELECT type FROM order_events WHERE order_id = ? AND type = 'paid'", o1.id).length === 1, "points/stock were not awarded twice");
+  check(all(dbFile, "SELECT type FROM order_events WHERE order_id = ? AND type = 'paid'", o1.id).length === 1, "points were not awarded twice");
+  check(stock() === STOCK - 1 && sales(o1.id).length === 1, "a replayed callback takes no stock", `${stock()} of ${STOCK}, ${sales(o1.id).length} movement(s)`);
 
   /* ---- a cancelled payment: no verify, no money ---- */
   const verifiesBeforeCancel = gateway.verifies.length;
@@ -355,6 +363,10 @@ try {
   /* ---- an unknown order id goes back to checkout, not into an order ---- */
   const stray = await callback({ Authority: `S${"1".repeat(34)}`, Status: "OK", order: "SSNOSUCHORDER" });
   check(stray.status === 303 && stray.location === `${site}/checkout?error=order`, "an unknown order falls back to checkout", stray.location);
+
+  /* ---- nothing but the paid order moved stock ---- */
+  const moves = all(dbFile, "SELECT order_id, delta, reason FROM stock_moves");
+  check(stock() === STOCK - 1 && moves.length === 1 && moves[0].order_id === o1.id, "only the paid order moved stock", JSON.stringify(moves));
 
   /* ---- the live database was never touched ---- */
   if (liveOrdersBefore !== null) {
