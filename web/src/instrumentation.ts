@@ -11,6 +11,20 @@ export async function register() {
   g.__recoveryTimer.unref?.();
   setTimeout(tick, Math.min(every, 30_000)).unref?.();
 
+  // unpaid orders whose payment window closed: nothing can settle them any more, so
+  // close them even when nobody checks out and nobody has the admin monitor open
+  const { expirePendingPayments } = await import("./lib/db");
+  const payTick = () => {
+    try {
+      const n = expirePendingPayments();
+      if (n) console.log(`[payment] closed ${n} order(s) past their payment window`);
+    } catch (e) {
+      console.error("[payment]", e);
+    }
+  };
+  setInterval(payTick, 60_000).unref?.();
+  setTimeout(payTick, 15_000).unref?.();
+
   // timed sales: tell Torob when a sale starts/ends
   const { sweepSales } = await import("./lib/sales");
   const saleTick = () => sweepSales().then((n) => { if (n) console.log(`[sales] ${n} sale(s) started/ended`); }).catch((e) => console.error("[sales]", e));

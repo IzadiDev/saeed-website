@@ -426,10 +426,8 @@ export function customerOrders(customerId: number, verifiedPhone: string | null)
   return (rows as Row[]).map(toOrder);
 }
 
-/** Live-monitor numbers. Orders past their payment window are closed first, so
-    the "stale" number is what is actually still payable, not a pile of dead rows. */
+/** Live-monitor numbers. */
 export function monitorStats() {
-  expirePendingPayments();
   const since = new Date(Date.now() - 864e5).toISOString();
   const r = db().prepare(`SELECT
       COUNT(*) FILTER (WHERE status = 'pending' AND created_at < ?) AS stale,
@@ -537,8 +535,8 @@ export const PAYMENT_EXPIRED_ERROR = "مهلت پرداخت ۳۰ دقیقه‌ا
 
 /** Close the pending orders whose window has lapsed: nothing can settle them any
     more (the callback refuses them), and left alone they pile up as "stale" on the
-    monitor and as phantom rows in the order list. Called at the next checkout and
-    whenever the monitor reads its numbers. Returns how many were closed. */
+    monitor and as phantom rows in the order list. Called by the timer in
+    src/instrumentation.ts and at the next checkout. Returns how many were closed. */
 export function expirePendingPayments(): number {
   const cutoff = new Date(Date.now() - PAYMENT_HOLD_MS).toISOString();
   const expired = (db().prepare("SELECT id FROM orders WHERE status = 'pending' AND created_at <= ?").all(cutoff) as Row[]).map((r) => String(r.id));
