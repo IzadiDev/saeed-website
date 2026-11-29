@@ -9,10 +9,12 @@ export const dynamic = "force-dynamic";
  * which is the failure that actually takes the shop down.
  */
 export async function GET() {
+  let ok = true;
   try {
+    // Counts the schema pages, so a truncated file fails here as well as a locked one.
     db().prepare("SELECT count(*) AS n FROM sqlite_master").get();
   } catch {
-    return Response.json({ ok: false }, { status: 503, headers: { "cache-control": "no-store" } });
+    ok = false;
   }
-  return Response.json({ ok: true }, { headers: { "cache-control": "no-store" } });
+  return Response.json({ ok }, { status: ok ? 200 : 503, headers: { "cache-control": "no-store" } });
 }
