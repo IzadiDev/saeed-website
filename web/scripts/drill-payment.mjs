@@ -158,6 +158,8 @@ const liveDb = resolve(process.env.DRILL_PAYMENT_SOURCE_DB || join(APP, "data", 
 // a fixed private build cache, so the drill never fights a running dev server
 // for .next (next.config.ts reads it back), and tsconfig already lists its types
 const DIST = ".next-drill";
+// the app's payment sweep tick (PAYMENT_SWEEP_INTERVAL_MS): short enough to wait on
+const SWEEP_MS = 15_000;
 const output = [];
 let app = null;
 let gateway = null;
@@ -199,6 +201,7 @@ try {
     ALLOW_CONSOLE_SMS: "true",
     NEXT_TELEMETRY_DISABLED: "1",
     NEXT_DIST_DIR: DIST,
+    PAYMENT_SWEEP_INTERVAL_MS: String(SWEEP_MS),
   };
 
   app = spawn(process.execPath, [join(APP, "node_modules", "next", "dist", "bin", "next"), "dev", "-p", String(port), "-H", "127.0.0.1"], {
@@ -430,6 +433,20 @@ try {
   check(stock() === 0, "the count reaches zero, not below", `${stock()} of ${STOCK}`);
   const soldOut = await checkout();
   check(soldOut.status === 400 && /قابل خرید نیست/.test(soldOut.body.error ?? ""), "a product at zero is not buyable at all", `${soldOut.status} ${soldOut.body.error ?? ""}`);
+
+  /* ---- the timer closes a lapsed order with nobody watching: no request is made below ---- */
+  const tickId = "SSTIMERTICK01";
+  const tickAt = new Date(Date.now() - 31 * 60_000).toISOString();
+  run(dbFile, `INSERT INTO orders (id, created_at, updated_at, status, provider, customer_name, phone, city, address, postal_code, subtotal, shipping, total, items_json)
+    VALUES (?, ?, ?, 'pending', 'zarinpal', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    tickId, tickAt, tickAt, "خریدار رهاشده", "09120000002", "تهران", "خیابان رهاشده، پلاک ۲", "1234567890", 100, 0, 100, "[]");
+  const tickStart = Date.now();
+  while (Date.now() - tickStart < SWEEP_MS + 20_000 && order(tickId).status === "pending") await sleep(500);
+  const tickOrder = order(tickId);
+  const tickEvent = all(dbFile, "SELECT actor FROM order_events WHERE order_id = ? AND type = 'failed'", tickId)[0];
+  check(tickOrder?.status === "failed" && tickEvent?.actor === "system",
+    "the sweep timer closes a lapsed order on its own, with no checkout and no monitor read",
+    `${tickOrder?.status} / actor=${tickEvent?.actor} after ${Math.round((Date.now() - tickStart) / 1000)}s, tick=${SWEEP_MS / 1000}s`);
 
   /* ---- nothing but paid orders moved stock ---- */
   const moves = all(dbFile, "SELECT order_id, delta, reason FROM stock_moves ORDER BY id");

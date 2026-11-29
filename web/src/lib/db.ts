@@ -41,6 +41,8 @@ export function db(): Database {
     );
     CREATE INDEX IF NOT EXISTS orders_paid_at ON orders(paid_at);
     CREATE INDEX IF NOT EXISTS orders_token ON orders(payment_token);
+    -- the payment sweep looks for pending orders older than the hold, once a minute
+    CREATE INDEX IF NOT EXISTS orders_status_created ON orders(status, created_at);
     CREATE TABLE IF NOT EXISTS products (
       id         INTEGER PRIMARY KEY,
       data_json  TEXT NOT NULL,

@@ -22,8 +22,9 @@ export async function register() {
       console.error("[payment]", e);
     }
   };
-  setInterval(payTick, 60_000).unref?.();
-  setTimeout(payTick, 15_000).unref?.();
+  const payEvery = Number(process.env.PAYMENT_SWEEP_INTERVAL_MS) || 60_000; // override only for tests
+  setInterval(payTick, payEvery).unref?.();
+  setTimeout(payTick, Math.min(payEvery, 15_000)).unref?.();
 
   // timed sales: tell Torob when a sale starts/ends
   const { sweepSales } = await import("./lib/sales");
