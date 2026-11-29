@@ -35,7 +35,9 @@
     "src/**/*.ts",
     "src/**/*.tsx",
     ".next/types/**/*.ts",
-    ".next/dev/types/**/*.ts"
+    ".next/dev/types/**/*.ts",
+    ".next-drill/types/**/*.ts",
+    ".next-drill/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules"

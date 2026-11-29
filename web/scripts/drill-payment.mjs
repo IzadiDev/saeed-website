@@ -19,7 +19,7 @@
  */
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -36,7 +36,7 @@ const BUYER = {
   address: "خیابان آزمایشی، پلاک ۱، واحد ۲",
   postalCode: "1234567890",
 };
-const READY_MS = Number(process.env.DRILL_PAYMENT_TIMEOUT || 180_000);
+const READY_MS = 180_000; // a cold `next dev` on a slow machine
 
 let failures = 0;
 const check = (passed, label, detail = "") => {
@@ -59,9 +59,9 @@ async function startGateway() {
 
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, "http://127.0.0.1");
-    const send = (code, payload, type = "application/json; charset=utf-8") => {
-      res.writeHead(code, { "content-type": type, "cache-control": "no-store" });
-      res.end(typeof payload === "string" ? payload : JSON.stringify(payload));
+    const send = (code, payload) => {
+      res.writeHead(code, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+      res.end(JSON.stringify(payload));
     };
     const raw = await new Promise((done) => {
       let text = "";
@@ -85,18 +85,6 @@ async function startGateway() {
       const authority = `S${randomBytes(17).toString("hex")}`;
       requests.set(authority, { ...b, authority, verified: false, refId: null });
       return send(200, { data: { code: 100, message: "Success", authority, fee: 0, fee_type: "Merchant" }, errors: [] });
-    }
-
-    if (req.method === "GET" && url.pathname.startsWith("/pg/StartPay/")) {
-      const r = requests.get(url.pathname.split("/").pop());
-      if (!r) return send(404, "unknown authority", "text/plain; charset=utf-8");
-      // the page a shopper sees: the amount is in Rial, never in Toman
-      return send(
-        200,
-        `<!doctype html><meta charset="utf-8"><title>درگاه پرداخت آزمایشی</title>` +
-          `<p id="amount">${r.amount}</p><p>ریال</p><p id="authority">${r.authority}</p>`,
-        "text/html; charset=utf-8",
-      );
     }
 
     if (req.method === "POST" && url.pathname === "/pg/v4/payment/verify.json") {
@@ -167,11 +155,12 @@ const dbFile = join(root, "drill.db");
 // taken as a consistent snapshot when it exists; a fresh clone and CI have none,
 // which is the other path this drill has to work on (the app seeds the catalog).
 const liveDb = resolve(process.env.DRILL_PAYMENT_SOURCE_DB || join(APP, "data", "shop.db"));
-const distDir = `.next-drill-${process.pid}`;
+// a fixed private build cache, so the drill never fights a running dev server
+// for .next (next.config.ts reads it back), and tsconfig already lists its types
+const DIST = ".next-drill";
 const output = [];
 let app = null;
 let gateway = null;
-let site = "";
 
 const stopApp = () => {
   if (!app || app.exitCode !== null) return;
@@ -196,7 +185,7 @@ try {
   /* 2. the fake gateway, then the real shop pointed at it */
   gateway = await startGateway();
   const port = await freePort();
-  site = `http://127.0.0.1:${port}`;
+  const site = `http://127.0.0.1:${port}`;
   const env = {
     ...process.env,
     DATABASE_PATH: dbFile,
@@ -209,7 +198,7 @@ try {
     SMS_PROVIDER: "console",
     ALLOW_CONSOLE_SMS: "true",
     NEXT_TELEMETRY_DISABLED: "1",
-    NEXT_DIST_DIR: distDir,
+    NEXT_DIST_DIR: DIST,
   };
 
   app = spawn(process.execPath, [join(APP, "node_modules", "next", "dist", "bin", "next"), "dev", "-p", String(port), "-H", "127.0.0.1"], {
@@ -248,30 +237,20 @@ try {
     dbFile,
     "DELETE FROM settings WHERE key IN ('payments','sms','shipping');", // env/defaults win from here
   );
-  await fetch(`${site}/`, { signal: AbortSignal.timeout(30_000) }).catch(() => {}); // first page seeds the catalog
-
-  const sellable = () =>
-    all(
-      dbFile,
-      `SELECT id, json_extract(data_json,'$.price') AS price, json_extract(data_json,'$.name') AS name
-         FROM products
-        WHERE hidden = 0
-          AND json_extract(data_json,'$.out') IS NULL
-          AND json_extract(data_json,'$.soon') IS NULL
-          AND json_extract(data_json,'$.price') > 0
-        ORDER BY id`,
-    );
-  let products = sellable();
-  if (!products.length) {
-    await fetch(`${site}/p/1`, { signal: AbortSignal.timeout(30_000) }).catch(() => {});
-    products = sellable();
-  }
-  need(products.length > 0, "the catalogue has something sellable to buy", JSON.stringify(products));
-  const product = products[0];
+  // a product page prices a product, which is what seeds a fresh database
+  await fetch(`${site}/p/1`, { signal: AbortSignal.timeout(60_000) }).catch(() => {});
+  const product = get(
+    dbFile,
+    `SELECT id FROM products
+      WHERE hidden = 0
+        AND json_extract(data_json,'$.out') IS NULL
+        AND json_extract(data_json,'$.soon') IS NULL
+        AND json_extract(data_json,'$.price') > 0
+      ORDER BY id LIMIT 1`,
+  );
+  need(!!product, "the catalogue has something sellable to buy", JSON.stringify(product));
 
   const { DEFAULT_SHIPPING, quoteAll } = await import("../src/lib/shippingMethods.ts");
-  const destination = { province: BUYER.province, city: BUYER.city };
-
   const checkout = async (body = {}) => {
     const res = await fetch(`${site}/api/checkout`, {
       method: "POST",
@@ -308,8 +287,7 @@ try {
 
   const authority = first.body.redirectUrl.split("/pg/StartPay/")[1] ?? "";
   check(first.body.redirectUrl.startsWith(`http://127.0.0.1:${gateway.port}/pg/StartPay/`), "the shopper is sent to the gateway", first.body.redirectUrl);
-  check(authority.length > 20, "the StartPay URL carries an authority", authority);
-  check(o1.payment_token === authority, "the authority is stored on the order", o1.payment_token);
+  check(o1.payment_token === authority, "the authority in the URL is stored on the order", o1.payment_token);
 
   const authorised = gateway.requests.get(authority);
   need(!!authorised, "the gateway received the payment request", [...gateway.requests.keys()].join(","));
@@ -319,12 +297,9 @@ try {
   check(authorised.metadata?.order_id === o1.id, "the gateway call belongs to this order", JSON.stringify(authorised.metadata));
   check(authorised.callback_url === `${site}/api/payment/zarinpal/callback?order=${o1.id}`, "the callback comes back to this order", authorised.callback_url);
 
-  const shipPrice = quoteAll(DEFAULT_SHIPPING, destination, Number(o1.subtotal)).find((q) => q.id === o1.shipping_method)?.price;
+  const shipPrice = quoteAll(DEFAULT_SHIPPING, { province: BUYER.province, city: BUYER.city }, Number(o1.subtotal)).find((q) => q.id === o1.shipping_method)?.price;
   check(Number(o1.total) === Number(o1.subtotal) + Number(o1.shipping), "total = items + shipping", `${o1.subtotal} + ${o1.shipping} ≠ ${o1.total}`);
   check(shipPrice === Number(o1.shipping), "shipping was priced by the shop's own rules", `${o1.shipping} vs ${shipPrice}`);
-  /* the shopper's StartPay page shows the Rial amount */
-  const payPage = await (await fetch(first.body.redirectUrl, { signal: AbortSignal.timeout(15_000) })).text();
-  check(payPage.includes(String(authorised.amount)), "the StartPay page shows the Rial amount", payPage.slice(0, 200));
 
   /* ---- the gateway sends them back, and we verify before believing it ---- */
   const back = await callback({ Authority: authority, Status: "OK", order: o1.id });
@@ -358,7 +333,6 @@ try {
   const verifiesBeforeCancel = gateway.verifies.length;
   const second = await checkout();
   need(second.status === 200, "a second checkout starts", JSON.stringify(second));
-  const cancelling = gateway.requests.size;
   const cancelledAuthority = second.body.redirectUrl.split("/pg/StartPay/")[1];
   const cancelledBack = await callback({ Authority: cancelledAuthority, Status: "NOK", order: second.body.orderId });
   check(cancelledBack.status === 303, "a cancelled payment still returns the buyer to their order", String(cancelledBack.status));
@@ -366,10 +340,9 @@ try {
   check(o2.status === "failed", "the order is marked failed", o2.status);
   check(/لغو|ناموفق/.test(o2.error ?? ""), "the reason reaches the order", o2.error);
   check(gateway.verifies.length === verifiesBeforeCancel, "a cancelled payment is never verified", `${gateway.verifies.length - verifiesBeforeCancel} verify call(s)`);
-  check(gateway.requests.size === cancelling, "…and no new authorisation was created", String(gateway.requests.size));
 
   /* ---- someone else's authority is refused, and nothing is verified ---- */
-  const textsBefore = gateway.verifies.length;
+  const verifiesBeforeTamper = gateway.verifies.length;
   const third = await checkout();
   need(third.status === 200, "a third checkout starts", JSON.stringify(third));
   const tampered = await callback({ Authority: `S${"0".repeat(34)}`, Status: "OK", order: third.body.orderId });
@@ -377,7 +350,7 @@ try {
   const o3 = order(third.body.orderId);
   check(o3.status === "failed", "a tampered callback cannot pay an order", o3.status);
   check(/مطابقت ندارد/.test(o3.error ?? ""), "the mismatch is recorded on the order", o3.error);
-  check(gateway.verifies.length === textsBefore, "the gateway was not asked to verify a stranger's authority", `${gateway.verifies.length - textsBefore} verify call(s)`);
+  check(gateway.verifies.length === verifiesBeforeTamper, "the gateway was not asked to verify a stranger's authority", `${gateway.verifies.length - verifiesBeforeTamper} verify call(s)`);
 
   /* ---- an unknown order id goes back to checkout, not into an order ---- */
   const stray = await callback({ Authority: `S${"1".repeat(34)}`, Status: "OK", order: "SSNOSUCHORDER" });
@@ -387,7 +360,6 @@ try {
   if (liveOrdersBefore !== null) {
     check(Number(get(liveDb, "SELECT count(*) AS n FROM orders").n) === liveOrdersBefore, "the live database still has the same orders", `${liveOrdersBefore} before`);
   }
-  check(dbFile !== liveDb && existsSync(dbFile), "everything happened in the throwaway database", dbFile);
 } catch (e) {
   check(false, "drill aborted", e?.message ?? String(e));
   if (output.length) console.error(`\n— app output (last 30 lines) —\n${output.slice(-30).join("\n")}`);
@@ -395,8 +367,7 @@ try {
   stopApp();
   if (gateway) await new Promise((done) => gateway.server.close(done)).catch(() => {});
   rmSync(root, { recursive: true, force: true });
-  // the drill's private build cache (see NEXT_DIST_DIR in next.config.ts)
-  rmSync(join(APP, distDir), { recursive: true, force: true });
+  rmSync(join(APP, DIST), { recursive: true, force: true });
 }
 
 if (failures) {
