@@ -385,10 +385,38 @@ try {
   const stray = await callback({ Authority: `S${"1".repeat(34)}`, Status: "OK", order: "SSNOSUCHORDER" });
   check(stray.status === 303 && stray.location === `${site}/checkout?error=order`, "an unknown order falls back to checkout", stray.location);
 
+  /* ---- a lapsed order is closed by the next checkout, not left sitting as stale ----
+     the admin monitor counts "stale" as status = 'pending' AND older than 15 minutes,
+     so an order past its 30-minute window inflates that number until someone closes it. */
+  const expiredPending = () => Number(get(dbFile, "SELECT count(*) AS n FROM orders WHERE status = 'pending' AND created_at <= ?", new Date(Date.now() - 31 * 60_000).toISOString()).n);
+  const stalePending = () => Number(get(dbFile, "SELECT count(*) AS n FROM orders WHERE status = 'pending' AND created_at < ?", new Date(Date.now() - 15 * 60_000).toISOString()).n);
+  // a snapshot of the live database can already hold old pending rows; measure the change, not the total
+  const expiredBaseline = expiredPending();
+  const staleBaseline = stalePending();
+
+  const abandoned = await checkout();
+  need(abandoned.status === 200, "a shopper starts a checkout and never pays", JSON.stringify(abandoned));
+  // they left at the bank page: the window closed long ago and the row is still pending
+  run(dbFile, "UPDATE orders SET created_at = ? WHERE id = ?", new Date(Date.now() - 31 * 60_000).toISOString(), abandoned.body.orderId);
+  const stockBeforeSweep = stock();
+  const verifiesBeforeSweep = gateway.verifies.length;
+  check(expiredPending() === expiredBaseline + 1, "an abandoned order sits as pending past its window", `${expiredPending()} of ${expiredBaseline + 1}`);
+  check(stalePending() === staleBaseline + 1, "…and the monitor counts it as stale", `${stalePending()} of ${staleBaseline + 1}`);
+
   /* ---- asking for more than the shelf has is refused before anyone pays ---- */
   const tooMany = await checkout({ items: [{ id: String(product.id), qty: STOCK }] });
   check(tooMany.status === 409, "a cart larger than the stock is refused with 409", String(tooMany.status));
   check(/فقط ۱ عدد موجود است/.test(tooMany.body.error ?? ""), "…saying exactly how many are left", tooMany.body.error);
+
+  /* that checkout had to sweep first, so the abandoned order is closed and no longer stale */
+  const swept = order(abandoned.body.orderId);
+  check(swept.status === "failed", "the next checkout sweeps the lapsed order to failed", swept.status);
+  check(/مهلت/.test(swept.error ?? ""), "…with the same reason the callback path records", swept.error);
+  check(all(dbFile, "SELECT actor FROM order_events WHERE order_id = ? AND type = 'failed'", abandoned.body.orderId)[0]?.actor === "system", "…recorded as closed by the system, not by a gateway reply", JSON.stringify(all(dbFile, "SELECT actor, note FROM order_events WHERE order_id = ? AND type = 'failed'", abandoned.body.orderId)));
+  check(expiredPending() === 0, "nothing past its window is left pending", String(expiredPending()));
+  check(stalePending() === staleBaseline - expiredBaseline, "…so the stale count is only the orders still inside their window", `${stalePending()} of ${staleBaseline - expiredBaseline}`);
+  check(gateway.verifies.length === verifiesBeforeSweep, "a swept order is never verified", `${gateway.verifies.length - verifiesBeforeSweep} verify call(s)`);
+  check(stock() === stockBeforeSweep, "a swept order takes no stock", `${stock()} of ${stockBeforeSweep}`);
 
   /* ---- the last unit is held by someone paying, so it is sold out for everyone else ---- */
   const holdLast = await checkout();

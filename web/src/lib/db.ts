@@ -352,9 +352,9 @@ export function markPaid(id: string, ref: string | null): boolean {
   if (ok) { addEvent(id, "paid", null, ref, "gateway"); moveStock(id, "sale"); }
   return ok;
 }
-export function markFailed(id: string, error: string) {
+export function markFailed(id: string, error: string, actor = "gateway") {
   if (db().prepare("UPDATE orders SET status = 'failed', updated_at = ?, error = ? WHERE id = ? AND status = 'pending'").run(now(), error.slice(0, 500), id).changes)
-    addEvent(id, "failed", null, error.slice(0, 300), "gateway");
+    addEvent(id, "failed", null, error.slice(0, 300), actor);
 }
 export function markCancelled(id: string, note: string | null = null, actor = "admin") {
   if (db().prepare("UPDATE orders SET status = 'cancelled', updated_at = ? WHERE id = ? AND status = 'paid'").run(now(), id).changes) {
@@ -426,8 +426,10 @@ export function customerOrders(customerId: number, verifiedPhone: string | null)
   return (rows as Row[]).map(toOrder);
 }
 
-/** Live-monitor numbers. */
+/** Live-monitor numbers. Orders past their payment window are closed first, so
+    the "stale" number is what is actually still payable, not a pile of dead rows. */
 export function monitorStats() {
+  expirePendingPayments();
   const since = new Date(Date.now() - 864e5).toISOString();
   const r = db().prepare(`SELECT
       COUNT(*) FILTER (WHERE status = 'pending' AND created_at < ?) AS stale,
@@ -529,6 +531,20 @@ export const PAYMENT_HOLD_MS = 30 * 60_000;
 
 /** True while a pending order is inside that window, i.e. while it still holds stock. */
 export const paymentWindowOpen = (createdAt: string) => Date.now() - new Date(createdAt).getTime() < PAYMENT_HOLD_MS;
+
+/** What both the callback guard and the sweep record, so a shopper reads one reason. */
+export const PAYMENT_EXPIRED_ERROR = "مهلت پرداخت ۳۰ دقیقه‌ای تمام شد";
+
+/** Close the pending orders whose window has lapsed: nothing can settle them any
+    more (the callback refuses them), and left alone they pile up as "stale" on the
+    monitor and as phantom rows in the order list. Called at the next checkout and
+    whenever the monitor reads its numbers. Returns how many were closed. */
+export function expirePendingPayments(): number {
+  const cutoff = new Date(Date.now() - PAYMENT_HOLD_MS).toISOString();
+  const expired = (db().prepare("SELECT id FROM orders WHERE status = 'pending' AND created_at <= ?").all(cutoff) as Row[]).map((r) => String(r.id));
+  for (const id of expired) markFailed(id, PAYMENT_EXPIRED_ERROR, "system");
+  return expired.length;
+}
 
 /** Units held by orders still at the payment gateway (the last PAYMENT_HOLD_MS). */
 export function heldUnits(): Map<number, number> {

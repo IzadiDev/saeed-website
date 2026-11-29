@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getOrder, markFailed, markPaid, paymentWindowOpen } from "@/lib/db";
+import { getOrder, markFailed, markPaid, PAYMENT_EXPIRED_ERROR, paymentWindowOpen } from "@/lib/db";
 import { getProvider } from "@/lib/payments";
 import { orderPath } from "@/lib/orderKey";
 import { sendPaidSms } from "@/lib/sms";
@@ -31,7 +31,7 @@ async function handle(req: Request, params: Promise<{ provider: string }>) {
   // that arrives after that lapses must not settle it (nothing is verified either, so
   // no money is taken), or it would sell a unit someone else has since bought.
   if (!paymentWindowOpen(order.createdAt)) {
-    markFailed(order.id, "مهلت پرداخت ۳۰ دقیقه‌ای تمام شد");
+    markFailed(order.id, PAYMENT_EXPIRED_ERROR);
     return to;
   }
 

@@ -1,6 +1,6 @@
 import { ipFrom } from "@/lib/ip";
 import { cookies, headers } from "next/headers";
-import { createOrder, heldUnits, markFailed, orderUnits, PAYMENT_HOLD_MS, setPaymentToken } from "@/lib/db";
+import { createOrder, expirePendingPayments, heldUnits, markFailed, orderUnits, PAYMENT_HOLD_MS, setPaymentToken } from "@/lib/db";
 import { getProducts } from "@/lib/products";
 import { currentCustomer, updateProfile } from "@/lib/customers";
 import { getProvider } from "@/lib/payments";
@@ -55,6 +55,9 @@ export async function POST(req: Request) {
 
 /** Validate the cart, customer, discounts and stock, then create the pending order. */
 async function reserve(body: Body) {
+  // ---- housekeeping first: a pending order whose payment window closed can no longer
+  //      be paid, so close it instead of counting its stock hold (and its "stale" badge) forever
+  expirePendingPayments();
   // ---- cart: re-price everything server-side
   if (!Array.isArray(body.items) || body.items.length === 0 || body.items.length > 50) return Response.json({ error: "سبد خرید خالی است" }, { status: 400 });
   const lines: PricedLine[] = [];
