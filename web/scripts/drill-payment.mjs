@@ -238,7 +238,7 @@ try {
   await fetch(`${site}/p/1`, { signal: AbortSignal.timeout(60_000) }).catch(() => {});
   const product = get(
     dbFile,
-    `SELECT id FROM products
+    `SELECT id, json_extract(data_json,'$.price') AS price FROM products
       WHERE hidden = 0
         AND json_extract(data_json,'$.out') IS NULL
         AND json_extract(data_json,'$.soon') IS NULL
@@ -246,9 +246,13 @@ try {
       ORDER BY id LIMIT 1`,
   );
   need(!!product, "the catalogue has something sellable to buy", JSON.stringify(product));
+  const PRICE = Number(product.price);
 
-  /* counted stock, so "paid takes one unit" is measured instead of assumed */
+  /* counted stock, so "paid takes the units ordered" is measured instead of
+     assumed, and there is a shelf to empty: two units bought leaves one, and
+     selling that one has to make the next checkout fail. */
   const STOCK = 3;
+  const QTY = 2;
   run(dbFile, "UPDATE products SET data_json = json_set(data_json, '$.stock', ?) WHERE id = ?", STOCK, product.id);
   const stock = () => Number(get(dbFile, "SELECT json_extract(data_json,'$.stock') AS n FROM products WHERE id = ?", product.id).n);
   const sales = (id) => all(dbFile, "SELECT delta, after, reason FROM stock_moves WHERE order_id = ?", id);
@@ -280,7 +284,7 @@ try {
   const order = (id) => get(dbFile, "SELECT * FROM orders WHERE id = ?", id);
 
   /* ---- a shopper pays ---- */
-  const first = await checkout();
+  const first = await checkout({ items: [{ id: String(product.id), qty: QTY }] });
   need(first.status === 200 && first.body.orderId && first.body.redirectUrl, "checkout creates an order and a StartPay URL", JSON.stringify(first));
 
   const o1 = order(first.body.orderId);
@@ -300,6 +304,7 @@ try {
   check(authorised.callback_url === `${site}/api/payment/zarinpal/callback?order=${o1.id}`, "the callback comes back to this order", authorised.callback_url);
 
   const shipPrice = quoteAll(DEFAULT_SHIPPING, { province: BUYER.province, city: BUYER.city }, Number(o1.subtotal)).find((q) => q.id === o1.shipping_method)?.price;
+  check(Number(o1.subtotal) === PRICE * QTY, `${QTY} units are priced per unit, not once`, `${o1.subtotal} vs ${PRICE} × ${QTY}`);
   check(Number(o1.total) === Number(o1.subtotal) + Number(o1.shipping), "total = items + shipping", `${o1.subtotal} + ${o1.shipping} ≠ ${o1.total}`);
   check(shipPrice === Number(o1.shipping), "shipping was priced by the shop's own rules", `${o1.shipping} vs ${shipPrice}`);
 
@@ -318,9 +323,9 @@ try {
   check(Number(paid.points_earned) > 0, "club points were awarded", paid.points_earned);
   const events = all(dbFile, "SELECT type FROM order_events WHERE order_id = ? ORDER BY id", o1.id).map((e) => e.type);
   check(events.join(" ") === "created paid", "the timeline reads created → paid", events.join(" "));
-  check(stock() === STOCK - 1, "paying takes exactly one unit", `${stock()} of ${STOCK}`);
+  check(stock() === STOCK - QTY, `paying for ${QTY} takes exactly ${QTY}`, `${stock()} of ${STOCK}`);
   const sale = sales(o1.id);
-  check(sale.length === 1 && sale[0].delta === -1 && sale[0].reason === "sale" && sale[0].after === STOCK - 1, "one sale movement, logged once", JSON.stringify(sale));
+  check(sale.length === 1 && sale[0].delta === -QTY && sale[0].reason === "sale" && sale[0].after === STOCK - QTY, `one sale movement for ${QTY} units, logged once`, JSON.stringify(sale));
 
   /* the customer's receipt */
   const receipt = await fetch(back.location, { signal: AbortSignal.timeout(60_000) });
@@ -335,7 +340,7 @@ try {
   check(gateway.verifies.length === verifiesBeforeReplay, "a replay is not re-verified (the order is settled)", `${gateway.verifies.length - verifiesBeforeReplay} verify call(s)`);
   check(String(order(o1.id).payment_ref) === String(authorised.refId), "the reference did not change", order(o1.id).payment_ref);
   check(all(dbFile, "SELECT type FROM order_events WHERE order_id = ? AND type = 'paid'", o1.id).length === 1, "points were not awarded twice");
-  check(stock() === STOCK - 1 && sales(o1.id).length === 1, "a replayed callback takes no stock", `${stock()} of ${STOCK}, ${sales(o1.id).length} movement(s)`);
+  check(stock() === STOCK - QTY && sales(o1.id).length === 1, "a replayed callback takes no stock", `${stock()} of ${STOCK}, ${sales(o1.id).length} movement(s)`);
 
   /* ---- a cancelled payment: no verify, no money ---- */
   const verifiesBeforeCancel = gateway.verifies.length;
@@ -364,9 +369,29 @@ try {
   const stray = await callback({ Authority: `S${"1".repeat(34)}`, Status: "OK", order: "SSNOSUCHORDER" });
   check(stray.status === 303 && stray.location === `${site}/checkout?error=order`, "an unknown order falls back to checkout", stray.location);
 
-  /* ---- nothing but the paid order moved stock ---- */
-  const moves = all(dbFile, "SELECT order_id, delta, reason FROM stock_moves");
-  check(stock() === STOCK - 1 && moves.length === 1 && moves[0].order_id === o1.id, "only the paid order moved stock", JSON.stringify(moves));
+  /* ---- asking for more than the shelf has is refused before anyone pays ---- */
+  const tooMany = await checkout({ items: [{ id: String(product.id), qty: STOCK }] });
+  check(tooMany.status === 409, "a cart larger than the stock is refused with 409", String(tooMany.status));
+  check(/فقط ۱ عدد موجود است/.test(tooMany.body.error ?? ""), "…saying exactly how many are left", tooMany.body.error);
+
+  /* ---- the last unit is held by someone paying, so it is sold out for everyone else ---- */
+  const holdLast = await checkout();
+  need(holdLast.status === 200, "the last counted unit can still be put in a cart", JSON.stringify(holdLast));
+  const heldOut = await checkout();
+  check(heldOut.status === 409 && /همین الان تمام شد/.test(heldOut.body.error ?? ""), "a unit held by a pending payment is sold out to the next buyer", `${heldOut.status} ${heldOut.body.error ?? ""}`);
+
+  /* ---- that payment goes through, and the shelf is empty ---- */
+  const lastBack = await callback({ Authority: holdLast.body.redirectUrl.split("/pg/StartPay/")[1] ?? "", Status: "OK", order: holdLast.body.orderId });
+  check(lastBack.status === 303 && order(holdLast.body.orderId)?.status === "paid", "the held last unit is paid for", `${lastBack.status} ${order(holdLast.body.orderId)?.status}`);
+  check(stock() === 0, "the count reaches zero, not below", `${stock()} of ${STOCK}`);
+  const soldOut = await checkout();
+  check(soldOut.status === 400 && /قابل خرید نیست/.test(soldOut.body.error ?? ""), "a product at zero is not buyable at all", `${soldOut.status} ${soldOut.body.error ?? ""}`);
+
+  /* ---- nothing but paid orders moved stock ---- */
+  const moves = all(dbFile, "SELECT order_id, delta, reason FROM stock_moves ORDER BY id");
+  const paidIds = [o1.id, holdLast.body.orderId];
+  check(moves.length === 2 && moves.every((m) => m.reason === "sale" && paidIds.includes(m.order_id)), "only the paid orders moved stock", JSON.stringify(moves));
+  check(moves.reduce((s, m) => s + Number(m.delta), 0) === -STOCK, "…by exactly the units sold", JSON.stringify(moves));
 
   /* ---- the live database was never touched ---- */
   if (liveOrdersBefore !== null) {
