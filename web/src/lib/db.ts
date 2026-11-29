@@ -523,9 +523,16 @@ export const stockMoves = (productId: number, limit = 20): StockMove[] =>
     after: r.after == null ? null : Number(r.after), createdAt: String(r.created_at),
   }));
 
-/** Units held by orders still at the payment gateway (last 30 min). */
+/** How long an unpaid order holds stock — and, because the two must agree, how
+    long its gateway callback may still settle it. */
+export const PAYMENT_HOLD_MS = 30 * 60_000;
+
+/** True while a pending order is inside that window, i.e. while it still holds stock. */
+export const paymentWindowOpen = (createdAt: string) => Date.now() - new Date(createdAt).getTime() < PAYMENT_HOLD_MS;
+
+/** Units held by orders still at the payment gateway (the last PAYMENT_HOLD_MS). */
 export function heldUnits(): Map<number, number> {
-  const since = new Date(Date.now() - 30 * 60_000).toISOString();
+  const since = new Date(Date.now() - PAYMENT_HOLD_MS).toISOString();
   const out = new Map<number, number>();
   for (const r of db().prepare("SELECT items_json FROM orders WHERE status = 'pending' AND created_at > ?").all(since) as Row[])
     for (const [pid, q] of orderUnits(JSON.parse(String(r.items_json)))) out.set(pid, (out.get(pid) ?? 0) + q);

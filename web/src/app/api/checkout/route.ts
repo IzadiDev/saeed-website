@@ -1,6 +1,6 @@
 import { ipFrom } from "@/lib/ip";
 import { cookies, headers } from "next/headers";
-import { createOrder, heldUnits, markFailed, orderUnits, setPaymentToken } from "@/lib/db";
+import { createOrder, heldUnits, markFailed, orderUnits, PAYMENT_HOLD_MS, setPaymentToken } from "@/lib/db";
 import { getProducts } from "@/lib/products";
 import { currentCustomer, updateProfile } from "@/lib/customers";
 import { getProvider } from "@/lib/payments";
@@ -133,7 +133,7 @@ async function reserve(body: Body) {
 
 /* ---- anti-hoarding limits ---- */
 const pendingFor = (phone: string) =>
-  Number((db().prepare("SELECT COUNT(*) AS n FROM orders WHERE phone = ? AND status = 'pending' AND created_at > ?").get(phone, new Date(Date.now() - 30 * 60_000).toISOString()) as { n: number }).n);
+  Number((db().prepare("SELECT COUNT(*) AS n FROM orders WHERE phone = ? AND status = 'pending' AND created_at > ?").get(phone, new Date(Date.now() - PAYMENT_HOLD_MS).toISOString()) as { n: number }).n);
 const hits = new Map<string, number[]>();
 function tooManyCheckouts(ip: string): boolean {
   const now = Date.now(), list = (hits.get(ip) ?? []).filter((t) => t > now - 10 * 60_000);

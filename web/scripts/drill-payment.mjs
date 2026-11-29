@@ -365,7 +365,23 @@ try {
   check(/مطابقت ندارد/.test(o3.error ?? ""), "the mismatch is recorded on the order", o3.error);
   check(gateway.verifies.length === verifiesBeforeTamper, "the gateway was not asked to verify a stranger's authority", `${gateway.verifies.length - verifiesBeforeTamper} verify call(s)`);
 
+  /* ---- a callback that arrives after the stock hold has lapsed must not settle ---- */
+  const late = await checkout();
+  need(late.status === 200, "a checkout starts that will be paid late", JSON.stringify(late));
+  // the shopper sat on the bank page: by now the order is past its 30-minute hold
+  run(dbFile, "UPDATE orders SET created_at = ? WHERE id = ?", new Date(Date.now() - 31 * 60_000).toISOString(), late.body.orderId);
+  const stockBeforeLate = stock();
+  const verifiesBeforeLate = gateway.verifies.length;
+  const lateBack = await callback({ Authority: late.body.redirectUrl.split("/pg/StartPay/")[1] ?? "", Status: "OK", order: late.body.orderId });
+  check(lateBack.status === 303, "a late callback still returns the buyer to their order", String(lateBack.status));
+  const o4 = order(late.body.orderId);
+  check(o4.status === "failed", "a callback after the hold lapsed does not pay", o4.status);
+  check(/مهلت/.test(o4.error ?? ""), "…it says the payment window closed", o4.error);
+  check(gateway.verifies.length === verifiesBeforeLate, "an expired order is never verified", `${gateway.verifies.length - verifiesBeforeLate} verify call(s)`);
+  check(stock() === stockBeforeLate, "an expired order takes no stock", `${stock()} of ${STOCK}`);
+
   /* ---- an unknown order id goes back to checkout, not into an order ---- */
+
   const stray = await callback({ Authority: `S${"1".repeat(34)}`, Status: "OK", order: "SSNOSUCHORDER" });
   check(stray.status === 303 && stray.location === `${site}/checkout?error=order`, "an unknown order falls back to checkout", stray.location);
 

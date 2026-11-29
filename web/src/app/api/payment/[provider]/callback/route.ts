@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getOrder, markFailed, markPaid } from "@/lib/db";
+import { getOrder, markFailed, markPaid, paymentWindowOpen } from "@/lib/db";
 import { getProvider } from "@/lib/payments";
 import { orderPath } from "@/lib/orderKey";
 import { sendPaidSms } from "@/lib/sms";
@@ -26,6 +26,14 @@ async function handle(req: Request, params: Promise<{ provider: string }>) {
   if (!order || order.provider !== providerId) return NextResponse.redirect(abs("/checkout?error=order"), 303);
   const to = NextResponse.redirect(abs(orderPath(order.id)), 303);
   if (order.status !== "pending") return to; // already handled (refresh / duplicate callback)
+
+  // An unpaid order holds stock for exactly the window it may be paid in; a callback
+  // that arrives after that lapses must not settle it (nothing is verified either, so
+  // no money is taken), or it would sell a unit someone else has since bought.
+  if (!paymentWindowOpen(order.createdAt)) {
+    markFailed(order.id, "مهلت پرداخت ۳۰ دقیقه‌ای تمام شد");
+    return to;
+  }
 
   // Gateways that echo a transactionId must echo *this* order
   if (cb.transactionId && cb.transactionId !== order.id) {
