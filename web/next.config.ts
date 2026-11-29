@@ -5,6 +5,9 @@ import type { NextConfig } from "next";
 // The guard lives where absolute URLs are produced (src/lib/site.ts), so a build with a
 // local/missing SITE_URL fails while prerendering a page instead of shipping localhost.
 const nextConfig = {
+  // scripts/drill-payment.mjs boots the app while a dev server is already using
+  // .next, so the drill hands it a private cache directory instead.
+  distDir: process.env.NEXT_DIST_DIR || ".next",
   // node:sqlite is a Node built-in; keep it out of the bundle
   serverExternalPackages: ["node:sqlite"],
   poweredByHeader: false,

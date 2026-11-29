@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   web:
-    name: web — typecheck, SITE_URL guard, build
+    name: web — typecheck, guards and drills, build
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -55,5 +55,10 @@ jobs:
       # Backup and restore are the shop's only way back from a bad night, so they
       # are drilled on throwaway copies in the temp folder on every push.
       - run: npm run drill:backup
+
+      # Checkout → gateway → callback → paid, on a throwaway database with a
+      # fake ZarinPal on localhost: no account, no credentials, no network. It
+      # boots the app once (before the build, so the build keeps a clean .next).
+      - run: npm run drill:payment
 
       - run: npm run build
