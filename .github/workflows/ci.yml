@@ -62,3 +62,9 @@ jobs:
       - run: npm run drill:payment
 
       - run: npm run build
+
+      # Serves that build the way a host will — over HTTP, on a loopback port,
+      # against a throwaway database — because a build that compiles says nothing
+      # about whether the app answers, renders a product page or refuses a cart
+      # with no usable gateway. Stops the server and removes the copy itself.
+      - run: npm run smoke:prod

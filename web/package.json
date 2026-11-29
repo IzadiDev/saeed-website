@@ -13,7 +13,8 @@
     "backup:db": "node scripts/backup-db.mjs",
     "restore:db": "node scripts/restore-db.mjs",
     "drill:backup": "node scripts/drill-backup.mjs",
-    "drill:payment": "node scripts/drill-payment.mjs"
+    "drill:payment": "node scripts/drill-payment.mjs",
+    "smoke:prod": "node scripts/smoke-prod.mjs"
   },
   "dependencies": {
     "gray-matter": "^4.0.3",
