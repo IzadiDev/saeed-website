@@ -3,6 +3,7 @@ import { CATEGORY_SEO, type Category } from "./data/catalog";
 import { ADMIN_GATE_HEADER, ADMIN_INTERNAL, adminPath } from "./lib/admin/config";
 import { gateToken } from "./lib/admin/gate";
 import { TOROB_CLID_COOKIE } from "./lib/torob/clid";
+import { isVisitorId, newVisitorId, VISITOR_COOKIE } from "./lib/visitor";
 
 export async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
@@ -41,6 +42,10 @@ export async function proxy(req: NextRequest) {
 
   const res = NextResponse.next();
   const secure = req.nextUrl.protocol === "https:";
+  /* ---- funnel: an anonymous id for one browser, so the report can count people
+          rather than page hits (httpOnly: no page script reads it) ---- */
+  if (!isVisitorId(req.cookies.get(VISITOR_COOKIE)?.value))
+    res.cookies.set(VISITOR_COOKIE, newVisitorId(), { httpOnly: true, sameSite: "lax", secure, path: "/", maxAge: 365 * 24 * 60 * 60 });
   /* ---- Torob click attribution: keep ?torob_clid for 7 days ---- */
   const clid = req.nextUrl.searchParams.get("torob_clid");
   if (clid && clid.length <= 200 && /^[\w-]+$/.test(clid))

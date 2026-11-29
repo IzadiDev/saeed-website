@@ -2,6 +2,7 @@ import Link from "next/link";
 import { adminBase, requireAdmin } from "@/lib/admin/auth";
 import { fa, toman } from "@/lib/format";
 import { breakdown, byCategory, daily, faDay, kpis, ordersIn, topProducts } from "@/lib/reports";
+import { funnelReport } from "@/lib/funnel";
 import { shippingSettings } from "@/lib/shippingSettings";
 import { Shell } from "../Shell";
 import { resolveRange } from "./range";
@@ -35,6 +36,7 @@ export default async function Reports(props: { searchParams: Promise<{ range?: s
   const k = kpis(list, rg.from), pk = kpis(prevList, rg.prevFrom);
   const days = daily(list, rg.from, rg.to).map((d) => ({ ...d, label: faDay(d.day) }));
   const top = topProducts(list, 10);
+  const funnel = funnelReport(rg.from, rg.to);
   const ship = new Map(shippingSettings().methods.map((m) => [m.id, m.name]));
   const q = `from=${rg.from}&to=${rg.to}`;
   const preset = (key: string, label: string) => <Link key={key} href={`${base}/reports?range=${key}`} className={`chip ${rg.key === key ? "active" : ""}`}>{label}</Link>;
@@ -64,6 +66,24 @@ export default async function Reports(props: { searchParams: Promise<{ range?: s
         <div className="adm-stat"><span>هزینه ارسال دریافتی</span><b>{toman(k.shipping)}</b></div>
         <div className="adm-stat"><span>مرجوعی / لغو</span><b>{toman(k.returned + k.cancelled)}</b><small>در فروش خالص حساب نشده</small></div>
       </div>
+
+      <section className="adm-card">
+        <div className="adm-card-head"><h2>قیف خرید</h2><span className="adm-hint">از دیدن محصول تا پرداخت موفق</span></div>
+        <div className="rep-bars rep-funnel">
+          {funnel.map((r) => (
+            <div className="adm-bar" key={r.key} data-step={r.key} data-count={r.count}>
+              <div className="adm-bar-top">
+                <span>{r.label} <small>{r.unit === "visitor" ? "بازدیدکننده یکتا" : "سفارش"}</small></span>
+                <span>{fa(r.count)} {r.unit === "visitor" ? "نفر" : "سفارش"}
+                  {r.ofPrevious == null ? "" : ` · ${fa(r.ofPrevious)}٪ از مرحله قبل`}
+                </span>
+              </div>
+              <div className="adm-bar-track"><i style={{ width: `${r.ofFirst}%` }} /></div>
+            </div>
+          ))}
+        </div>
+        <p className="adm-hint">«بازدید محصول»، «افزودن به سبد» و «شروع تسویه» از مرورگر خریدار شمرده می‌شوند — بدون اسکریپت شخص ثالث، و بدون شمردن پیش‌بارگذاری صفحه یا ربات. «ثبت سفارش» و «پرداخت موفق» از خود سفارش‌ها می‌آیند. هر نفر در هر مرحله یک‌بار شمرده می‌شود و شناسه‌ها ناشناس و یک‌ساله‌اند.</p>
+      </section>
 
       <section className="adm-card">
         <div className="adm-card-head"><h2>فروش روزانه (تومان)</h2></div>

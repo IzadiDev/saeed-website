@@ -5,6 +5,7 @@ import { CATS } from "@/data/catalog";
 import { ProductArt } from "@/components/ProductArt";
 import { ProductActions } from "@/components/ProductActions";
 import { Countdown } from "@/components/Countdown";
+import { FunnelView } from "@/components/Funnel";
 import { NotifyMe, WishButton } from "@/components/Wish";
 import { currentCustomer } from "@/lib/customers";
 import { socialSettings, waNumber } from "@/lib/social";
@@ -66,6 +67,7 @@ export default async function ProductPage(props: Props) {
   return (
     <main className="page">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }} />
+      <FunnelView step="product" subject={p.id} />
       <nav className="crumbs"><Link href="/">خانه</Link> / <Link href={categoryPath(p.cat)}>{CATS[p.cat]}</Link> / <span>{p.name}</span></nav>
       <section className="pd">
         <div className={`pd-art qv-art ${p.img ? "photo" : ""}`} style={{ ["--glow" as string]: p.glow }}>

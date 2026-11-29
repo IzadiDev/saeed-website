@@ -5,6 +5,7 @@ import { fa, toman } from "@/lib/format";
 import { useStore } from "@/lib/store";
 import { ProductArt } from "./ProductArt";
 import { PROVINCES, etaLabel, quoteAll, type ShippingSettings } from "@/lib/shippingMethods";
+import { trackFunnel } from "@/lib/funnelClient";
 
 type Method = { id: string; label: string; tagline: string; available: boolean; note?: string };
 
@@ -53,6 +54,10 @@ export function Checkout({ customer, club = null, ship }: { customer: Prefill | 
   // the cart changed → the discount must be re-checked
   const cartKey = lines.map((l) => `${l.id}x${l.qty}`).join(",");
   useEffect(() => { setCoupon(null); }, [cartKey]);
+
+  // funnel: the shopper reached checkout with something in the cart
+  const startedCheckout = ready && lines.length > 0;
+  useEffect(() => { if (startedCheckout) trackFunnel("checkout"); }, [startedCheckout]);
 
   // arriving from a reminder link: fill in the saved details and the code
   const [autoCode, setAutoCode] = useState("");

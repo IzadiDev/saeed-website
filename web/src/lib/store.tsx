@@ -8,6 +8,7 @@ import type { Category } from "../data/catalog";
 
 export type Filter = "all" | Category;
 import { prefersReducedMotion } from "./motion";
+import { trackFunnel } from "./funnelClient";
 import { useCatalog } from "@/components/Catalog";
 
 /* ---------------- types ---------------- */
@@ -137,6 +138,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const add = useCallback((item: AddInput, from?: FromEl, silent?: boolean) => {
     dispatch({ type: "add", item });
+    trackFunnel("cart", item.id);
     if (silent) return;
     fly(from, item.art);
     toast(`«${item.name}» به سبد اضافه شد`);

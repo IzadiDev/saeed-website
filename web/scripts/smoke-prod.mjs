@@ -14,6 +14,7 @@
  *                     and CI have none, which exercises the seeding path too)
  */
 import { spawn, spawnSync } from "node:child_process";
+import { createHmac, randomBytes, scryptSync } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -44,6 +45,18 @@ async function freePort() {
   await new Promise((done) => probe.close(done));
   return port;
 }
+
+/* Admin access for the report check: a throwaway path, secret and password hash.
+   The session cookie is what the real login would issue (HMAC over exp + hash). */
+const ADMIN_PATH = `smokeadmin${randomBytes(6).toString("hex")}`;
+const ADMIN_SECRET = randomBytes(32).toString("hex");
+const SALT = randomBytes(16);
+const ADMIN_HASH = `scrypt:${SALT.toString("base64")}:${scryptSync("smoke-admin-password", SALT, 64).toString("base64")}`;
+const adminCookie = () => {
+  const exp = Date.now() + 60 * 60_000;
+  const sig = createHmac("sha256", ADMIN_SECRET).update(`${exp}|${ADMIN_HASH}`).digest("base64url");
+  return `ss_adm=${exp}.${sig}`;
+};
 
 const bs = String.fromCharCode(92); // a Windows path as a SQLite literal
 const root = mkdtempSync(join(tmpdir(), "summerskin-smoke-"));
@@ -98,6 +111,9 @@ try {
       ZARINPAL_BASE_URL: "http://127.0.0.1:9", // nothing here can reach a real gateway
       SMS_PROVIDER: "console",
       ALLOW_CONSOLE_SMS: "true",
+      ADMIN_PATH,
+      ADMIN_SESSION_SECRET: ADMIN_SECRET,
+      ADMIN_PASSWORD_HASH: ADMIN_HASH,
       NEXT_TELEMETRY_DISABLED: "1",
     },
   });
@@ -161,6 +177,47 @@ try {
       "…that the image optimizer actually serves", `${candidate[2]}w → ${copy.status} ${copy.headers.get("content-type")}`);
     await copy.arrayBuffer();
   }
+
+  /* ---- purchase funnel: the shop records the three browser steps itself and
+     reads the last two from the orders table ---- */
+  const step = (name, subject, visitor) => fetch(`${site}/api/funnel`, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...(visitor ? { cookie: `ss_v=${visitor}` } : {}) },
+    body: JSON.stringify({ step: name, subject }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  const alice = "smokevisitoralice11", bob = "smokevisitorbob22";
+  check((await step("product", String(product.id), alice)).status === 204, "the funnel endpoint accepts a product view");
+  check((await step("product", String(product.id), alice)).status === 204, "…the same visitor looking twice writes a second row");
+  check((await step("product", String(product.id), bob)).status === 204, "…and a second visitor writes their own");
+  check((await step("cart", String(product.id), alice)).status === 204, "…an add to the cart");
+  check((await step("checkout", null, bob)).status === 204, "…and a checkout start");
+  check((await step("bogus", null, alice)).status === 400, "a step the shop does not have is refused");
+  check((await step("product", String(product.id), null)).status === 204, "a call without the visitor cookie is ignored");
+  const rows = Number(get("SELECT count(*) AS n FROM funnel_events").n);
+  check(rows === 5, "exactly the five real steps were stored (the junk and the cookie-less one were not)", `${rows} rows`);
+
+  const report = await fetch(`${site}/${ADMIN_PATH}/reports?range=7`, { headers: { cookie: adminCookie() }, signal: AbortSignal.timeout(30_000) });
+  const reportHtml = await report.text();
+  check(report.status === 200, "the sales report opens with an admin session", `status ${report.status}`);
+  const count = (name) => new RegExp(`data-step="${name}"[^>]*data-count="(\\d+)"`).exec(reportHtml)?.[1];
+  check(count("product") === "2" && count("cart") === "1" && count("checkout") === "1",
+    "…whose funnel counts each visitor once", `product=${count("product")} cart=${count("cart")} checkout=${count("checkout")}`);
+  // the copy may already hold orders, so compare with the same window read straight
+  // from the orders table (range=7 → the last six whole Tehran days plus today)
+  const tehran = (iso) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Asia/Tehran" });
+  const startOf = (day) => new Date(`${day}T00:00:00+03:30`).toISOString();
+  const addDays = (day, n) => tehran(new Date(Date.parse(startOf(day)) + n * 864e5 + 12 * 36e5));
+  const today = tehran(new Date());
+  const winFrom = startOf(addDays(today, -6)), winTo = startOf(addDays(today, 1));
+  const expected = get(
+    `SELECT (SELECT COUNT(*) FROM orders WHERE created_at >= ? AND created_at < ?) AS o,
+            (SELECT COUNT(*) FROM orders WHERE paid_at IS NOT NULL AND paid_at >= ? AND paid_at < ?) AS p`,
+    winFrom, winTo, winFrom, winTo,
+  );
+  check(count("order") === String(expected.o) && count("paid") === String(expected.p),
+    "…with the last two steps taken from the orders table",
+    `order=${count("order")} (table ${expected.o}) paid=${count("paid")} (table ${expected.p})`);
 
   const ordersBefore = Number(get("SELECT count(*) AS n FROM orders").n);
   const empty = await fetch(`${site}/api/checkout`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });

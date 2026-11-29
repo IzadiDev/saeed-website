@@ -205,6 +205,16 @@ export function db(): Database {
       key   TEXT PRIMARY KEY,
       value TEXT NOT NULL
     );
+    -- purchase funnel: product view / add to cart / checkout start, one row each
+    -- (the order and payment steps are read from orders, not copied here)
+    CREATE TABLE IF NOT EXISTS funnel_events (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      step       TEXT NOT NULL,   -- product | cart | checkout
+      visitor    TEXT NOT NULL,   -- anonymous cookie id; no IP, no phone
+      subject    TEXT,            -- product id the step was about
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS funnel_events_step ON funnel_events(step, created_at);
   `);
   // orders: fulfilment column (added after first release → migrate in place)
   const cols = (d.prepare("PRAGMA table_info(orders)").all() as { name: string }[]).map((c) => c.name);
